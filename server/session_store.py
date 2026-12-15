@@ -1,20 +1,46 @@
-"""Shared session persistence for app.py (:8000) and bot.py (:7860).
+"""Session persistence.
 
-Both processes run separately, so in-memory `sessions` dict cannot be shared.
-This module provides file-backed persistence so bot answers are visible to /report.
+Uses SQLite by default (durable across restarts on a single instance).
+Falls back to JSON files if DB path is unavailable.
 """
+from __future__ import annotations
+
 import json
 import os
 import pathlib
+import sqlite3
 import tempfile
 import time
+from typing import Any
 
 from loguru import logger
 
 from interview.state import InterviewState
 
+DB_PATH = pathlib.Path(os.getenv("SQLITE_DB_PATH", pathlib.Path(__file__).resolve().parent / "data" / "app.db"))
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
 SESSION_DIR = pathlib.Path(tempfile.gettempdir()) / "voxal_sessions"
 SESSION_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            session_id TEXT PRIMARY KEY,
+            access_token TEXT,
+            created_at REAL,
+            updated_at REAL,
+            payload TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE TABLE IF NOT EXISTS report_locks (session_id TEXT PRIMARY KEY, locked_at REAL)")
+    return conn
 
 
 def session_path(session_id: str) -> pathlib.Path:
@@ -27,7 +53,22 @@ def report_lock_path(session_id: str) -> pathlib.Path:
 
 
 def acquire_report_lock(session_id: str, stale_s: float = 180.0) -> bool:
-    """Cross-process lock so bot.py and app.py do not double-evaluate."""
+    try:
+        conn = _conn()
+        now = time.time()
+        with conn:
+            row = conn.execute("SELECT locked_at FROM report_locks WHERE session_id=?", (session_id,)).fetchone()
+            if row and (now - float(row["locked_at"] or 0)) < stale_s:
+                conn.close(); return False
+            conn.execute(
+                "INSERT INTO report_locks(session_id, locked_at) VALUES(?, ?) "
+                "ON CONFLICT(session_id) DO UPDATE SET locked_at=excluded.locked_at",
+                (session_id, now),
+            )
+        conn.close()
+        return True
+    except Exception as e:
+        logger.warning(f"DB lock failed for {session_id}, falling back to file lock: {e}")
     path = report_lock_path(session_id)
     try:
         fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -45,12 +86,18 @@ def acquire_report_lock(session_id: str, stale_s: float = 180.0) -> bool:
         except Exception:
             return False
         return False
-    except Exception as e:
-        logger.warning(f"Failed to acquire report lock for {session_id}: {e}")
+    except Exception:
         return False
 
 
 def release_report_lock(session_id: str) -> None:
+    try:
+        conn = _conn()
+        with conn:
+            conn.execute("DELETE FROM report_locks WHERE session_id=?", (session_id,))
+        conn.close()
+    except Exception:
+        pass
     path = report_lock_path(session_id)
     try:
         path.unlink(missing_ok=True)
@@ -58,8 +105,8 @@ def release_report_lock(session_id: str) -> None:
         pass
 
 
-def save_session(session_id: str, state: InterviewState) -> None:
-    payload = {
+def _serialize(state: InterviewState) -> dict[str, Any]:
+    return {
         "resume": state.resume,
         "job_description": state.job_description,
         "questions": state.questions,
@@ -69,13 +116,65 @@ def save_session(session_id: str, state: InterviewState) -> None:
         "final_score": state.final_score,
         "report_status": getattr(state, "report_status", "idle") or "idle",
         "report_error": getattr(state, "report_error", None),
+        "access_token": getattr(state, "access_token", None),
+        "created_at": getattr(state, "created_at", None),
+        "updated_at": getattr(state, "updated_at", None),
+        "events": getattr(state, "events", []),
     }
+
+
+def _deserialize(data: dict) -> InterviewState:
+    state = InterviewState(
+        resume=data.get("resume", ""),
+        job_description=data.get("job_description", ""),
+        questions=data.get("questions", []),
+        current_question_index=data.get("current_question_index", 0),
+        answers=data.get("answers", []),
+        evaluations=data.get("evaluations", []),
+        final_score=data.get("final_score"),
+        report_status=data.get("report_status", "idle") or "idle",
+        report_error=data.get("report_error"),
+    )
+    state.access_token = data.get("access_token")
+    state.created_at = data.get("created_at")
+    state.updated_at = data.get("updated_at")
+    state.events = data.get("events", []) or []
+    return state
+
+
+def save_session(session_id: str, state: InterviewState) -> None:
+    payload = _serialize(state)
+    now = time.time()
+    if not getattr(state, "created_at", None):
+        state.created_at = now
+        payload["created_at"] = now
+    state.updated_at = now
+    payload["updated_at"] = now
+    try:
+        conn = _conn()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO sessions(session_id, access_token, created_at, updated_at, payload)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    access_token=excluded.access_token,
+                    created_at=COALESCE(sessions.created_at, excluded.created_at),
+                    updated_at=excluded.updated_at,
+                    payload=excluded.payload
+                """,
+                (session_id, getattr(state, "access_token", None), payload.get("created_at"), payload.get("updated_at"), json.dumps(payload, ensure_ascii=False)),
+            )
+        conn.close()
+        logger.debug(f"Saved session {session_id} -> sqlite")
+        return
+    except Exception as e:
+        logger.warning(f"DB save failed for {session_id}, falling back to file: {e}")
     path = session_path(session_id)
     tmp = path.with_suffix(".tmp")
     try:
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
-        logger.debug(f"Saved session {session_id} -> {path}")
     except Exception as e:
         logger.warning(f"Failed to save session {session_id}: {e}")
         try:
@@ -86,22 +185,20 @@ def save_session(session_id: str, state: InterviewState) -> None:
 
 
 def load_session(session_id: str) -> InterviewState | None:
+    try:
+        conn = _conn()
+        row = conn.execute("SELECT payload FROM sessions WHERE session_id=?", (session_id,)).fetchone()
+        conn.close()
+        if row:
+            return _deserialize(json.loads(row["payload"]))
+    except Exception as e:
+        logger.warning(f"DB load failed for {session_id}, falling back to file: {e}")
     path = session_path(session_id)
     if not path.exists():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return InterviewState(
-            resume=data["resume"],
-            job_description=data["job_description"],
-            questions=data["questions"],
-            current_question_index=data.get("current_question_index", 0),
-            answers=data.get("answers", []),
-            evaluations=data.get("evaluations", []),
-            final_score=data.get("final_score"),
-            report_status=data.get("report_status", "idle") or "idle",
-            report_error=data.get("report_error"),
-        )
+        return _deserialize(data)
     except Exception as e:
         logger.warning(f"Failed to load session {session_id}: {e}")
         return None

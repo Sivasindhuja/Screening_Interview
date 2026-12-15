@@ -1,0 +1,19 @@
+{
+  "role_name": "AI Engineer (Screening)",
+  "duration_minutes": 10,
+  "question_count": 6,
+  "focus_areas": [
+    {"name": "Python fundamentals", "weight": 20, "description": "Basic Python fluency, data structures, and practical coding reasoning."},
+    {"name": "ML/LLM fundamentals", "weight": 25, "description": "Core ML concepts and how LLMs work (tokens, prompting, embeddings, evaluation basics)."},
+    {"name": "Project understanding", "weight": 25, "description": "Can explain their own resume projects clearly: problem, approach, tradeoffs, outcome."},
+    {"name": "API/backend basics", "weight": 15, "description": "Basic understanding of building APIs/services (FastAPI, request/response, errors)."},
+    {"name": "Problem solving & communication", "weight": 15, "description": "Clear, structured, honest answers; can reason through a simple practical scenario."}
+  ],
+  "instructions_for_agent": [
+    "This is a first-round screening, not a deep interview.",
+    "Ask elementary but meaningful questions that test real fundamentals.",
+    "Prioritize what the company needs for the role over what the candidate wants to showcase.",
+    "If an answer is incomplete or half-finished, ask once if the candidate wants to add more or retry before moving on.",
+    "Be friendly and neutral. Do not reveal scores or hiring decisions."
+  ]
+}

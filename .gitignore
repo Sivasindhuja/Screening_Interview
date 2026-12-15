@@ -28,3 +28,7 @@ Thumbs.db
  **/__pycache__/
 **/*.pyc
 **/*.pyo
+server/data/
+*.db
+*.sqlite
+*.sqlite3

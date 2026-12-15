@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -18,6 +19,12 @@ class InterviewState:
 
     report_status: str = "idle"
     report_error: str | None = None
+
+    # metadata (demo/no-auth scope)
+    access_token: str | None = None
+    created_at: float | None = None
+    updated_at: float | None = None
+    events: list[dict[str, Any]] = field(default_factory=list)
 
 
     def get_current_question(self):

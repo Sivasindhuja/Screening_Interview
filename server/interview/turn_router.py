@@ -100,7 +100,7 @@ DEFAULT_SKIP_REPLY = "Alright, we'll skip that."
 DEFAULT_END_REPLY = "Of course, we can stop here."
 DEFAULT_ADVANCE_ACK = "Got it."
 DEFAULT_NUDGE_REPLY = "I'm here whenever you're ready."
-DEFAULT_FOLLOWUP_REPLY = "Could you give a brief example?"
+DEFAULT_FOLLOWUP_REPLY = "That sounded a bit incomplete. Would you like to add more, or should we move on?"
 DEFAULT_REPAIR_REPLY = "Sorry, I missed that. Could you say it again?"
 SCREENING_LIMIT_S = 10 * 60
 
@@ -252,6 +252,7 @@ def classify_with_rules(
     interrupted: bool = False,
     playback_pct: float = 1.0,
     followup_used: bool = False,
+    retry_offered: bool = False,
     remaining_min: float = 10.0,
 ) -> dict | None:
     """Return a decision dict, or None if tools should decide."""
@@ -281,6 +282,14 @@ def classify_with_rules(
         }
 
     if looks_like_end(text):
+        # If we offered a retry / have partial answer, "that's all / I'm done" usually means move on.
+        if retry_offered or word_count(text) <= 5:
+            return {
+                "action": "advance",
+                "reason": "answered_move_on",
+                "reply": DEFAULT_ADVANCE_ACK,
+                "tool": "submit_answer_and_advance",
+            }
         return {
             "action": "end",
             "reason": "end",
@@ -294,6 +303,15 @@ def classify_with_rules(
             "reason": "skip",
             "reply": DEFAULT_SKIP_REPLY,
             "tool": "skip_question",
+        }
+
+    # After retry was offered, explicit "no/nope/nothing else" means move on with what we have.
+    if retry_offered and _norm_key(text) in {"no", "nope", "nah", "nothing else", "no thanks", "no thank you", "im good", "i'm good", "all good", "move on", "next", "next question"}:
+        return {
+            "action": "advance",
+            "reason": "declined_retry",
+            "reply": DEFAULT_ADVANCE_ACK,
+            "tool": "submit_answer_and_advance",
         }
 
     if looks_like_idk(text):
@@ -353,6 +371,14 @@ def classify_with_rules(
                 "reason": "thin_answer",
                 "reply": DEFAULT_FOLLOWUP_REPLY,
                 "tool": "ask_follow_up",
+            }
+        if thin and followup_used and not retry_offered:
+            # Should not normally happen, but avoid loops.
+            return {
+                "action": "advance",
+                "reason": "answered_after_followup",
+                "reply": DEFAULT_ADVANCE_ACK,
+                "tool": "submit_answer_and_advance",
             }
         return {
             "action": "advance",
@@ -505,6 +531,7 @@ async def classify_with_tools(
     interrupted: bool,
     playback_pct: float,
     followup_used: bool = False,
+    retry_offered: bool = False,
     remaining_min: float = 10.0,
     timeout: int = 8,
 ) -> dict:
@@ -518,6 +545,7 @@ async def classify_with_tools(
         interrupted="true" if interrupted else "false",
         playback_pct=f"{max(0.0, min(1.0, playback_pct)):.2f}",
         followup_used="true" if followup_used else "false",
+        retry_offered="true" if retry_offered else "false",
         remaining_min=f"{max(0.0, remaining_min):.1f}",
     )
     model = gemini_model()
@@ -573,6 +601,7 @@ async def decide_turn(
     interrupted: bool,
     playback_pct: float,
     followup_used: bool = False,
+    retry_offered: bool = False,
     remaining_min: float = 10.0,
 ) -> dict:
     ruled = classify_with_rules(
@@ -580,6 +609,7 @@ async def decide_turn(
         interrupted=interrupted,
         playback_pct=playback_pct,
         followup_used=followup_used,
+        retry_offered=retry_offered,
         remaining_min=remaining_min,
     )
     if ruled is not None:
@@ -593,6 +623,7 @@ async def decide_turn(
             interrupted=interrupted,
             playback_pct=playback_pct,
             followup_used=followup_used,
+            retry_offered=retry_offered,
             remaining_min=remaining_min,
         )
         logger.info(f"TurnRouter tool → {decision['action']} ({decision['reason']}) tool={decision.get('tool')}")

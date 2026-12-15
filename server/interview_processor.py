@@ -94,6 +94,7 @@ class InterviewProcessor(FrameProcessor):
         self._silence_task: asyncio.Task | None = None
         self._nudged_this_question: bool = False
         self._followup_used: bool = False
+        self._retry_offered: bool = False
         self._started_at: float = time.time()
 
     def _playback_pct(self) -> float:
@@ -187,6 +188,7 @@ class InterviewProcessor(FrameProcessor):
                 interrupted=interrupted,
                 playback_pct=playback_pct,
                 followup_used=self._followup_used,
+                retry_offered=self._retry_offered,
                 remaining_min=self._remaining_min(),
             )
             await self._apply_decision(
@@ -292,11 +294,11 @@ class InterviewProcessor(FrameProcessor):
         if action == "follow_up":
             self._partial_answer = self._merge_text(self._partial_answer, utterance)
             self._followup_used = True
+            self._retry_offered = True
             spoken = (decision.get("reply") or "").strip() or DEFAULT_FOLLOWUP_REPLY
-            if spoken == DEFAULT_FOLLOWUP_REPLY:
-                composed = await compose_followup(question_text, self._partial_answer)
-                if composed:
-                    spoken = composed
+            # Keep the explicit retry-offer wording clear for incomplete answers.
+            if reason == "thin_answer" and not decision.get("reply"):
+                spoken = DEFAULT_FOLLOWUP_REPLY
             self._turn_state = CLARIFYING
             await self._speak(spoken, progress_question=self.state.get_current_question())
             return
@@ -414,6 +416,7 @@ class InterviewProcessor(FrameProcessor):
         self._barge_in_this_turn = False
         self._nudged_this_question = False
         self._followup_used = False
+        self._retry_offered = False
         lead = self._preface(preface)
         if next_question is None:
             self.interview_finished = True

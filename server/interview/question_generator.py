@@ -28,6 +28,7 @@ from pipecat.services.google.llm import GoogleLLMService
 
 from interview.prompts import QUESTION_GENERATION_PROMPT
 from interview.llm_config import gemini_model
+from interview.rubric_config import load_rubric, rubric_for_prompt
 
 
 load_dotenv()
@@ -100,23 +101,17 @@ def parse_json_response(response: str):
     return json.loads(raw)
 
 
-def validate_questions(data) -> list:
+def validate_questions(data, expected_count: int = 6) -> list:
     if not isinstance(data, dict):
         raise ValueError("Question response must be an object")
     questions = data.get("questions")
     if not isinstance(questions, list):
         raise ValueError("Missing questions list")
-    if len(questions) != 6:
-        raise ValueError(f"Expected 6 questions, got {len(questions)}")
+    if len(questions) != expected_count:
+        raise ValueError(f"Expected {expected_count} questions, got {len(questions)}")
     ids = [q.get("id") for q in questions]
-    if len(set(ids)) != 6:
+    if len(set(ids)) != expected_count:
         raise ValueError("Question IDs must be unique")
-    # ensure ids are 1..6 (allow any 6 unique but warn if not 1..6)
-    try:
-        if set(int(x) for x in ids) != {1, 2, 3, 4, 5, 6}:
-            logger.warning(f"Question IDs are not 1..6: {ids}")
-    except Exception:
-        pass
     required = {"id", "question", "skill", "criteria", "weight"}
     for q in questions:
         if not isinstance(q, dict) or not required.issubset(q):
@@ -165,12 +160,20 @@ async def generate_questions(
     job_description: str,
 ):
     logger.info("Starting question generation")
-    prompt = QUESTION_GENERATION_PROMPT.format(resume=resume, job_description=job_description)
+    rubric = load_rubric()
+    interview_cfg = rubric.get("interview") or {}
+    question_count = int(interview_cfg.get("question_count", 6))
+    prompt = QUESTION_GENERATION_PROMPT.format(
+        resume=resume,
+        job_description=job_description,
+        rubric=rubric_for_prompt(rubric),
+        question_count=question_count,
+    )
     model = gemini_model()
 
-    logger.info(f"QuestionGen model={model}")
+    logger.info(f"QuestionGen model={model} count={question_count}")
     raw = await _generate_once(prompt, model, timeout=45)
     logger.info(f"Raw LLM response (model={model}):\n{raw}")
     data = parse_json_response(raw)
-    questions = validate_questions(data)
+    questions = validate_questions(data, expected_count=question_count)
     return questions

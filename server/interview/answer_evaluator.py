@@ -30,6 +30,7 @@ from pipecat.services.google.llm import GoogleLLMService
 
 from interview.prompts import ANSWER_EVALUATION_PROMPT
 from interview.llm_config import gemini_model
+from interview.rubric_config import load_rubric, rubric_for_prompt
 
 
 load_dotenv()
@@ -134,6 +135,7 @@ async def evaluate_answer(
     answer: str,
 ) -> dict:
     logger.info("Starting answer evaluation")
+    rubric = load_rubric()
     prompt = ANSWER_EVALUATION_PROMPT.format(
         question_id=question["id"],
         question=question["question"],
@@ -141,6 +143,7 @@ async def evaluate_answer(
         criteria=json.dumps(question["criteria"], indent=2),
         weight=question["weight"],
         answer=answer,
+        rubric=rubric_for_prompt(rubric),
     )
     model = gemini_model()
     weight = int(question.get("weight", 100))

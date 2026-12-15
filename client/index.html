@@ -366,7 +366,7 @@
     <div id="evaluationsBox" class="mt-6 bg-white rounded-2xl border border-zinc-200 p-5">
       <div class="flex items-center justify-between">
         <h3 class="font-semibold">Question feedback</h3>
-        <span class="text-xs px-2 py-1 rounded-full bg-zinc-100">6 questions</span>
+        <span id="reportQuestionCount" class="text-xs px-2 py-1 rounded-full bg-zinc-100">6 questions</span>
       </div>
       <div id="evaluationsList" class="mt-4 space-y-3 text-sm"></div>
       <p class="text-xs text-zinc-500 mt-3">Questions themselves remain private — feedback is based on your spoken answers and our evaluation.</p>
@@ -375,7 +375,7 @@
     <div class="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
       <button onclick="restartFlow()" class="px-6 py-3 rounded-xl bg-zinc-900 text-white font-semibold hover:bg-zinc-800">Practice again →</button>
       <button onclick="showHome()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Back to home</button>
-      <button id="downloadBtn" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium hidden">Download report</button>
+      <button id="downloadBtn" onclick="downloadTranscript()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Download transcript</button>
     </div>
 
     <div class="mt-8 p-4 rounded-2xl bg-indigo-50 border border-indigo-200">
@@ -387,13 +387,16 @@
 
 <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-zinc-900 text-white text-sm px-4 py-2 rounded-full shadow-lg hidden z-50"></div>
 
+<script src="/config.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let remaining = 600, timerIv=null, pc=null, dc=null, pcId=null;
 let runnerBase=null;
 let sessionId=null;
+let sessionToken=null;
 let totalQs=6;
 let currentIdx=0;
+let appRuntimeConfig={duration_minutes:10, question_count:6, role_name:'Screening Interview'};
 let resumeCache='', jdCache='';
 let camOn=true;
 let isGenerating=false;
@@ -628,12 +631,71 @@ function setStatus(txt, color='zinc'){
   if($('meetStatus')) $('meetStatus').textContent=txt;
 }
 
+const APP_CONFIG = Object.assign({ API_BASE: '', VOICE_BASE: '' }, (window.APP_CONFIG || {}));
+function _qp(name){ try{ return new URLSearchParams(location.search).get(name) || ''; }catch{ return ''; } }
+function getApiBase(){
+  const q=_qp('api'); if(q) return q.replace(/\/$/,'');
+  if(APP_CONFIG.API_BASE) return APP_CONFIG.API_BASE.replace(/\/$/,'');
+  if(location.origin && location.origin !== 'null' && !location.origin.startsWith('file:')) return location.origin;
+  return 'http://localhost:8000';
+}
+function getVoiceBase(){
+  const q=_qp('voice'); if(q) return q.replace(/\/$/,'');
+  if(APP_CONFIG.VOICE_BASE) return APP_CONFIG.VOICE_BASE.replace(/\/$/,'');
+  // Single-service deploy (Render/bot.py) serves both API and WebRTC on same origin.
+  if(APP_CONFIG.API_BASE) return APP_CONFIG.API_BASE.replace(/\/$/,'');
+  if(location.origin && location.origin !== 'null' && !location.origin.startsWith('file:')) return location.origin;
+  return 'http://localhost:7860';
+}
+
+
+async function loadAppConfig(){
+  try{
+    const r=await fetch(`${getApiBase()}/api/config`);
+    if(!r.ok) return;
+    const cfg=await r.json();
+    appRuntimeConfig = Object.assign(appRuntimeConfig, cfg||{});
+    if(cfg && cfg.question_count) totalQs = parseInt(cfg.question_count,10) || totalQs;
+    const mins = parseInt(appRuntimeConfig.duration_minutes||10,10) || 10;
+    const qn = parseInt(appRuntimeConfig.question_count||6,10) || 6;
+    const pill = document.querySelector('#globalHeader span.hidden.sm\:inline');
+    if(pill) pill.textContent = `~${mins} min • ${qn} questions • voice`;
+    const reportCount = $('reportQuestionCount'); if(reportCount) reportCount.textContent = `${qn} questions`;
+    if($('meetProgress')) $('meetProgress').textContent = `Q ${Math.min(currentIdx+1,qn)} / ${qn}`;
+    if(!timerIv && remaining===600) { remaining = mins*60; updateTimer(); }
+  }catch(e){ console.warn('config load failed', e); }
+}
+
+function authHeaders(extra={}){
+  const h = Object.assign({}, extra||{});
+  if(sessionToken) h['X-Session-Token'] = sessionToken;
+  return h;
+}
+function authQuery(){
+  return sessionToken ? `token=${encodeURIComponent(sessionToken)}` : '';
+}
+
+async function downloadTranscript(){
+  if(!sessionId){ showToast('No session to download'); return; }
+  try{
+    const r = await fetch(`${getApiBase()}/api/interview/${sessionId}/transcript?format=md&${authQuery()}`, {headers: authHeaders()});
+    if(!r.ok) throw new Error('Transcript not available yet');
+    const text = await r.text();
+    const blob = new Blob([text], {type:'text/markdown;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `interview-${sessionId}.md`; a.click();
+    URL.revokeObjectURL(url);
+  }catch(e){ showToast(e.message || 'Download failed'); }
+}
 async function extractTextFromFile(file){
   if(!file) return '';
   const ext=file.name.split('.').pop().toLowerCase();
   if(ext==='pdf' || ext==='docx' || ext==='doc'){
-    const bases = [location.origin, 'http://localhost:8000', 'http://localhost:7860'];
+    const bases = [getApiBase(), getVoiceBase(), location.origin, 'http://localhost:8000', 'http://localhost:7860'].filter(Boolean);
+    const seen=new Set();
     for(const b of bases){
+      if(seen.has(b)) continue; seen.add(b);
       try{
         const fd=new FormData(); fd.append('file', file);
         const r=await fetch(`${b}/api/extract`,{method:'POST', body:fd});
@@ -644,22 +706,21 @@ async function extractTextFromFile(file){
   return await file.text();
 }
 async function detectRunner(){
-  // Voice runner is always on :7860 (bot.py SmallWebRTC), app.py is on :8000.
-  // Avoid OPTIONS to /api/offer on '' (app.py returns 405/503 and spams logs).
-  const candidates=['http://localhost:7860', 'http://127.0.0.1:7860'];
+  const candidates=[getVoiceBase(), getApiBase(), 'http://localhost:7860', 'http://127.0.0.1:7860'].filter(Boolean);
+  const seen=new Set();
   for(const base of candidates){
+    if(seen.has(base)) continue; seen.add(base);
     try{
       const h=await fetch(`${base}/api/health`,{method:'GET'});
       if(h.ok){
         runnerBase=base;
-        if($('runnerPort')) $('runnerPort').textContent='7860';
+        if($('runnerPort')) $('runnerPort').textContent=(new URL(base)).port || location.port || '7860';
         return runnerBase;
       }
     }catch{}
   }
-  // fallback: assume :7860 even if health check fails (runner may not expose /api/health)
-  runnerBase='http://localhost:7860';
-  if($('runnerPort')) $('runnerPort').textContent='7860';
+  runnerBase=getVoiceBase() || 'http://localhost:7860';
+  try{ if($('runnerPort')) $('runnerPort').textContent=(new URL(runnerBase)).port || location.port || '7860'; }catch{}
   return runnerBase;
 }
 
@@ -757,11 +818,12 @@ async function handleGenerate(){
     const fd=new FormData();
     fd.append('resume_text', resumeText);
     fd.append('jd_text', jdText);
-    const persistUrl = (location.port==='8000' || location.port==='') ? '/api/interview/create' : 'http://localhost:8000/api/interview/create';
+    const persistUrl = `${getApiBase()}/api/interview/create`;
     const r=await fetch(persistUrl,{method:'POST', body:fd});
     if(!r.ok){ const t=await r.text(); throw new Error(t.slice(0,300)); }
     const data=await r.json();
     sessionId=data.session_id;
+sessionToken=data.session_token||null;
     totalQs=data.total || (data.questions?data.questions.length:6);
     // do NOT display questions — persistUrl already wrote latest_interview.json for bot fallback
 
@@ -853,7 +915,7 @@ async function startVoiceWithCache(){
     pc.oniceconnectionstatechange=()=>{ if(pc.iceConnectionState==='connected'){ const v=$('meetViz'); if(v) v.style.opacity='1'; } };
 
     if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      throw new Error('Microphone unavailable — navigator.mediaDevices.getUserMedia is undefined. Open the page via http://localhost:8000 or http://localhost:7860 (localhost is required; file:// and plain http://<ip> block mic). Use Chrome/Edge, allow mic permission, and ensure no other app blocks the mic.');
+      throw new Error('Microphone unavailable — navigator.mediaDevices.getUserMedia is undefined. Open the app via HTTPS or localhost (mic is blocked on insecure origins). Use Chrome/Edge and allow mic permission.');
     }
     if(!window.isSecureContext){
       console.warn('[webrtc] not a secure context — getUserMedia may fail. Use localhost or HTTPS.');
@@ -905,7 +967,7 @@ async function startVoiceWithCache(){
     console.error(e);
     setStatus('Failed','red');
     if($('aiSub')) $('aiSub').textContent='Connection failed';
-    applyProgress({ current_index:currentIdx, total:totalQs, question: e.message + ' — is python server/bot.py running on '+ (runnerBase||'http://localhost:7860') +'?', done:false });
+    applyProgress({ current_index:currentIdx, total:totalQs, question: e.message + ' — is the voice server running at '+ (runnerBase||getVoiceBase()) +'?', done:false });
     $('runnerHint').classList.remove('hidden'); const rh=$('runnerHintMeet'); if(rh) rh.classList.remove('hidden');
     toast(e.message);
     if(pc) try{pc.close();}catch{}
@@ -1043,8 +1105,11 @@ $('camBtn').addEventListener('click', ()=>{
   toast(camOn ? 'Camera on' : 'Camera off');
 });
 
+// init
+detectRunner().then(()=>loadAppConfig()).catch(()=>{});
+
 // expose for inline handlers
-window.showHome=showHome; window.showUpload=showUpload; window.restartFlow=restartFlow; window.endInterview=endInterview;
+window.showHome=showHome; window.showUpload=showUpload; window.restartFlow=restartFlow; window.endInterview=endInterview; window.downloadTranscript=downloadTranscript;
 </script>
 </body>
 </html>

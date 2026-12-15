@@ -305,21 +305,55 @@ try:
     from fastapi import UploadFile, File
     import pathlib as _pl
 
+    def _allowed_origins():
+        # Comma-separated origins for deployment (e.g. Vercel frontend URL)
+        raw = os.getenv("ALLOWED_ORIGINS", "")
+        origins = [o.strip() for o in raw.split(",") if o.strip()]
+        defaults = [
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "http://localhost:7860",
+            "http://127.0.0.1:7860",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
+        for o in defaults:
+            if o not in origins:
+                origins.append(o)
+        return origins
+
     try:
         _runner_app.add_middleware(
             CORSMiddleware,
-            allow_origins=[
-                "http://localhost:8000",
-                "http://127.0.0.1:8000",
-                "http://localhost:3000",
-                "http://127.0.0.1:3000",
-            ],
+            allow_origins=_allowed_origins(),
+            allow_origin_regex=os.getenv("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app"),
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
         )
     except Exception:
         pass
+
+    # Mount REST API routes (create interview / report / health) on the runner app
+    # so a single Render service can serve both WebRTC and API.
+    try:
+        from app import router as interview_router
+        _runner_app.include_router(interview_router)
+        logger.info("Mounted interview API router on runner app")
+    except Exception as e:
+        logger.warning(f"Could not mount interview API router: {e}")
+    try:
+        from admin_api import router as admin_router
+        _runner_app.include_router(admin_router)
+        logger.info("Mounted admin/auth router on runner app")
+    except Exception as e:
+        logger.warning(f"Could not mount admin/auth router: {e}")
+    try:
+        from db import init_db
+        from auth import seed_demo_users
+        init_db(); seed_demo_users()
+    except Exception as e:
+        logger.warning(f"DB init on runner failed: {e}")
 
     try:
         from fastapi.responses import JSONResponse

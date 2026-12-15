@@ -3,11 +3,12 @@ import uuid
 import json
 import pathlib
 import asyncio
+import time
 import tempfile
 from copy import deepcopy
 from typing import Optional
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, APIRouter, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse, FileResponse
@@ -19,19 +20,53 @@ load_dotenv()
 from interview.controller import InterviewController
 from interview.state import InterviewState
 from session_store import save_session, load_session, acquire_report_lock, release_report_lock
+from db import init_db
+from auth import seed_demo_users
+from admin_api import router as admin_router
 
+router = APIRouter()
 app = FastAPI(title="Voxal — 10-min Screening Interview")
+
+# Simple in-memory rate limit (demo/no-auth). Not multi-instance.
+_rate: dict[str, list[float]] = {}
+
+def _rate_limit(request: Request, key: str, limit: int, window_s: int = 60):
+    ip = (request.client.host if request.client else 'unknown') or 'unknown'
+    now = time.time()
+    bucket = _rate.setdefault(f'{key}:{ip}', [])
+    cutoff = now - window_s
+    while bucket and bucket[0] < cutoff:
+        bucket.pop(0)
+    if len(bucket) >= limit:
+        raise HTTPException(429, f"Rate limit exceeded. Try again in a minute.")
+    bucket.append(now)
+
+def _require_session_token(state, token: str | None):
+    expected = getattr(state, 'access_token', None)
+    if not expected:
+        return  # backward compat for old sessions
+    if not token or token != expected:
+        raise HTTPException(403, "Invalid or missing session token")
+
+
+def _allowed_origins():
+    raw = os.getenv("ALLOWED_ORIGINS", "")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    defaults = [
+        "http://localhost:8000", "http://127.0.0.1:8000",
+        "http://localhost:7860", "http://127.0.0.1:7860",
+        "http://localhost:3000", "http://127.0.0.1:3000",
+    ]
+    for o in defaults:
+        if o not in origins:
+            origins.append(o)
+    # Allow Vercel preview domains if specified via wildcard flag
+    return origins
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "http://localhost:7860",
-        "http://127.0.0.1:7860",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=_allowed_origins(),
+    allow_origin_regex=os.getenv("ALLOWED_ORIGIN_REGEX", r"https://.*\.vercel\.app"),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -116,12 +151,26 @@ def _write_latest_interview(resume: str, jd: str):
             logger.warning(f"Failed to write {p}: {e}")
 
 # ---------- API ----------
-@app.get("/api/health")
+@router.get("/api/health")
 async def health():
     return {"status": "ok", "sessions": len(sessions)}
 
 
-@app.api_route("/api/offer", methods=["GET", "POST", "OPTIONS", "PATCH"])
+@router.get("/api/config")
+async def get_config():
+    """Public config for frontend (no secrets)."""
+    from interview.rubric_config import load_rubric
+    rubric = load_rubric()
+    interview = rubric.get("interview") or {}
+    return {
+        "role_name": rubric.get("role_name", "Screening Interview"),
+        "duration_minutes": interview.get("duration_minutes", 10),
+        "question_count": interview.get("question_count", 6),
+        "focus_areas": [{"name": a.get("name"), "weight": a.get("weight")} for a in (rubric.get("focus_areas") or [])],
+    }
+
+
+@router.api_route("/api/offer", methods=["GET", "POST", "OPTIONS", "PATCH"])
 async def offer_hint():
     """Hint when UI hits app server (8000) instead of voice runner (7860)."""
     return JSONResponse(
@@ -130,11 +179,40 @@ async def offer_hint():
     )
 
 
-@app.post("/api/extract")
-async def extract(file: UploadFile = File(...)):
+@router.post("/api/extract")
+async def extract(request: Request, file: UploadFile = File(...)):
     """Extract text from an uploaded file (pdf/docx/txt) — used by voice UI before WebRTC."""
+    _rate_limit(request, "extract", limit=30, window_s=300)
     try:
-        text = await extract_text_from_upload(file)
+        max_bytes = int(os.getenv("MAX_UPLOAD_MB", "5")) * 1024 * 1024
+        data = await file.read()
+        if len(data) > max_bytes:
+            raise HTTPException(413, f"File too large (max {max_bytes // (1024*1024)} MB)")
+        # reuse parser by constructing a fake UploadFile-like flow
+        name = file.filename or ""
+        suffix = pathlib.Path(name).suffix.lower()
+        # parse from bytes
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+            import io
+            reader = PdfReader(io.BytesIO(data))
+            text = "\n".join([p.extract_text() or "" for p in reader.pages]).strip()
+            if not text:
+                raise HTTPException(400, f"Could not extract text from PDF '{name}'.")
+            return {"text": text, "filename": file.filename}
+        if suffix == ".docx":
+            import docx, io
+            doc = docx.Document(io.BytesIO(data))
+            text = "\n".join([p.text for p in doc.paragraphs]).strip()
+            if not text:
+                raise HTTPException(400, f"Could not extract text from DOCX '{name}'.")
+            return {"text": text, "filename": file.filename}
+        if suffix == ".doc":
+            raise HTTPException(400, f"Legacy .doc format is not supported for '{name}' — please upload .docx or PDF.")
+        try:
+            text = data.decode("utf-8")
+        except Exception:
+            text = data.decode("utf-8", errors="ignore")
         return {"text": text, "filename": file.filename}
     except HTTPException:
         raise
@@ -142,8 +220,9 @@ async def extract(file: UploadFile = File(...)):
         raise HTTPException(500, f"Extract failed: {e}")
 
 
-@app.post("/api/interview/create")
+@router.post("/api/interview/create")
 async def create_interview(
+    request: Request,
     resume_file: Optional[UploadFile] = File(None),
     jd_file: Optional[UploadFile] = File(None),
     resume_text: Optional[str] = Form(None),
@@ -178,6 +257,7 @@ async def create_interview(
 
     resume = resume[:15000]
     jd = jd[:15000]
+    _rate_limit(request, "create_interview", limit=15, window_s=300)
 
     logger.info(f"Creating interview — resume {len(resume)} chars, JD {len(jd)} chars")
 
@@ -207,6 +287,10 @@ async def create_interview(
                         _generation_locks.pop(k, None)
 
     session_id = str(uuid.uuid4())
+    import secrets
+    state.access_token = secrets.token_urlsafe(24)
+    state.created_at = time.time()
+    state.updated_at = time.time()
     sessions[session_id] = state
     save_session(session_id, state)
 
@@ -215,12 +299,13 @@ async def create_interview(
     # Do NOT leak questions to candidate before interview. Voice runner loads them via session_id.
     return {
         "session_id": session_id,
+        "session_token": state.access_token,
         "total": len(state.questions),
     }
 
 
-@app.post("/api/interview/{session_id}/answer")
-async def submit_answer(session_id: str, payload: dict):
+@router.post("/api/interview/{session_id}/answer")
+async def submit_answer(session_id: str, payload: dict, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     """
     REAL-TIME: store answer and return next question. No LLM eval.
     Body: { "answer": "..." }
@@ -229,6 +314,7 @@ async def submit_answer(session_id: str, payload: dict):
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found. Create a new interview first.")
+    _require_session_token(state, x_session_token or token)
 
     answer = (payload.get("answer") or "").strip()
     if not answer:
@@ -324,12 +410,99 @@ async def _run_report(session_id: str, state: InterviewState) -> dict:
         raise
 
 
-@app.get("/api/interview/{session_id}/report")
-async def get_report(session_id: str):
+def _transcript_markdown(session_id: str, state: InterviewState) -> str:
+    from interview.rubric_config import load_rubric, scoring_bands
+    rubric = load_rubric()
+    bands = scoring_bands(rubric)
+    lines = []
+    lines.append(f"# Interview Screening Report")
+    lines.append("")
+    lines.append(f"- Session: `{session_id}`")
+    lines.append(f"- Role: {rubric.get('role_name','Screening')}")
+    lines.append(f"- Status: {getattr(state,'report_status','idle')}")
+    lines.append(f"- Questions answered: {len(state.answers)}/{len(state.questions)}")
+    if state.final_score is not None:
+        score = state.final_score
+        if score >= bands.get('strong_pass',75): rec = 'Strong Pass'
+        elif score >= bands.get('pass',55): rec = 'Pass'
+        elif score >= bands.get('borderline',40): rec = 'Borderline'
+        else: rec = 'Needs Review'
+        lines.append(f"- Final score: **{score}/100** ({rec})")
+    if getattr(state,'report_error',None):
+        lines.append(f"- Report note: {state.report_error}")
+    lines.append("")
+    lines.append("## Transcript & Evaluation")
+    lines.append("")
+    eval_by_q = {str(ev.get('question_id')): ev for ev in (state.evaluations or [])}
+    for i, q in enumerate(state.questions or [], start=1):
+        qid = str(q.get('id'))
+        ans = next((a.get('answer') for a in (state.answers or []) if str(a.get('question_id')) == qid), None)
+        if ans is None and i-1 < len(state.answers or []):
+            ans = (state.answers[i-1] or {}).get('answer')
+        ev = eval_by_q.get(qid)
+        lines.append(f"### Q{i}. {q.get('question','')}")
+        lines.append(f"- Skill: {q.get('skill','')}")
+        lines.append(f"- Weight: {q.get('weight','')}")
+        lines.append("")
+        lines.append(f"**Candidate answer:** {ans or '_No answer recorded._'}")
+        lines.append("")
+        if ev:
+            lines.append(f"**Score:** {ev.get('score',0)}/{q.get('weight','')}")
+            lines.append(f"**Feedback:** {ev.get('feedback','')}")
+            strengths = ev.get('strengths') or []
+            improvements = ev.get('improvements') or []
+            if strengths:
+                lines.append(f"**Strengths:** " + "; ".join(strengths))
+            if improvements:
+                lines.append(f"**Improvements:** " + "; ".join(improvements))
+        else:
+            lines.append("**Evaluation:** _Pending / not available._")
+        lines.append("")
+    lines.append("## Summary")
+    lines.append("")
+    # aggregate
+    strengths=[]; improvements=[]
+    for ev in state.evaluations or []:
+        strengths.extend(ev.get('strengths') or [])
+        improvements.extend(ev.get('improvements') or [])
+    def dedupe(seq):
+        seen=set(); out=[]
+        for x in seq:
+            if x not in seen:
+                seen.add(x); out.append(x)
+        return out
+    if dedupe(strengths):
+        lines.append("**Strengths:** " + "; ".join(dedupe(strengths)[:8]))
+    if dedupe(improvements):
+        lines.append("**Areas to improve:** " + "; ".join(dedupe(improvements)[:8]))
+    if not (dedupe(strengths) or dedupe(improvements)):
+        lines.append("_No summary available yet._")
+    lines.append("")
+    lines.append("---")
+    lines.append("_Generated as a screening aid. Human review required for hiring decisions._")
+    return "\n".join(lines)
+
+
+@router.get("/api/interview/{session_id}/transcript")
+async def get_transcript(session_id: str, format: str = "md", token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+    state = _get_session(session_id)
+    if not state:
+        raise HTTPException(404, "Session not found")
+    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
+    md = _transcript_markdown(session_id, state)
+    if format == "json":
+        return {"session_id": session_id, "markdown": md, "report": _report_payload(session_id, state)}
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse(md, media_type="text/markdown; charset=utf-8")
+
+
+@router.get("/api/interview/{session_id}/report")
+async def get_report(session_id: str, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     """Pollable report snapshot. Does not start evaluation."""
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
+    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
     payload = _report_payload(session_id, state)
     if _report_is_ready(state):
         payload["status"] = "ready"
@@ -344,8 +517,8 @@ async def get_report(session_id: str):
     return payload
 
 
-@app.post("/api/interview/{session_id}/report")
-async def generate_report(session_id: str):
+@router.post("/api/interview/{session_id}/report")
+async def generate_report(session_id: str, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     """
     POST-INTERVIEW: batch Gemini evaluation for all stored answers.
     Call after is_complete. Returns detailed report, or 202 if already running.
@@ -353,6 +526,7 @@ async def generate_report(session_id: str):
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
+    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
 
     if not state.is_interview_complete():
         raise HTTPException(
@@ -387,12 +561,13 @@ async def generate_report(session_id: str):
             release_report_lock(session_id)
 
 
-@app.get("/api/interview/{session_id}/progress")
-async def get_interview_progress(session_id: str):
+@router.get("/api/interview/{session_id}/progress")
+async def get_interview_progress(session_id: str, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     """Live UI snapshot: current question only (does not leak remaining questions)."""
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
+    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
     q = state.get_current_question()
     done = state.is_interview_complete()
     return {
@@ -405,11 +580,12 @@ async def get_interview_progress(session_id: str):
     }
 
 
-@app.get("/api/interview/{session_id}")
-async def get_interview(session_id: str):
+@router.get("/api/interview/{session_id}")
+async def get_interview(session_id: str, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
+    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
     return {
         "session_id": session_id,
         "questions": state.questions,
@@ -421,6 +597,20 @@ async def get_interview(session_id: str):
         "is_complete": state.is_interview_complete(),
     }
 
+
+# ---------- Mount routes ----------
+
+
+@app.on_event("startup")
+async def _startup():
+    try:
+        init_db()
+        seed_demo_users()
+        logger.info("DB initialized and demo users seeded")
+    except Exception as e:
+        logger.warning(f"Startup init failed: {e}")
+app.include_router(router)
+app.include_router(admin_router)
 
 # ---------- Static client ----------
 if CLIENT_DIR.exists():
