@@ -25,6 +25,9 @@ class InterviewState:
     created_at: float | None = None
     updated_at: float | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
+    invite_id: str | None = None
+    candidate_name: str | None = None
+    candidate_email: str | None = None
 
 
     def get_current_question(self):

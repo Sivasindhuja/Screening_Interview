@@ -9,6 +9,5 @@ python-multipart
 pypdf
 jinja2
 PyJWT>=2.8.0
-psycopg2-binary>=2.9.9; platform_system!='Windows' or platform_system=='Windows'
 python-docx>=1.1.0
 pydantic>=2.0.0

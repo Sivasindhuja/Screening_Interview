@@ -27,6 +27,13 @@ from admin_api import router as admin_router
 router = APIRouter()
 app = FastAPI(title="Voxal — 10-min Screening Interview")
 
+# DB init (safe for demo)
+try:
+    init_db()
+    seed_demo_users()
+except Exception as _e:
+    logger.warning(f"DB init at import failed: {_e}")
+
 # Simple in-memory rate limit (demo/no-auth). Not multi-instance.
 _rate: dict[str, list[float]] = {}
 
@@ -227,6 +234,10 @@ async def create_interview(
     jd_file: Optional[UploadFile] = File(None),
     resume_text: Optional[str] = Form(None),
     jd_text: Optional[str] = Form(None),
+    consent: Optional[str] = Form(None),
+    invite_token: Optional[str] = Form(None),
+    candidate_name: Optional[str] = Form(None),
+    candidate_email: Optional[str] = Form(None),
 ):
     """
     Create a new screening interview.
@@ -254,12 +265,39 @@ async def create_interview(
         raise HTTPException(400, "Resume is required — upload a file or paste text.")
     if not jd:
         raise HTTPException(400, "Job description is required — upload a file or paste text.")
+    if str(consent).lower() not in {"1","true","yes","on"}:
+        raise HTTPException(400, "Consent is required before starting the interview.")
 
     resume = resume[:15000]
     jd = jd[:15000]
     _rate_limit(request, "create_interview", limit=15, window_s=300)
 
     logger.info(f"Creating interview — resume {len(resume)} chars, JD {len(jd)} chars")
+
+    invite_id = None
+    if invite_token:
+        try:
+            from db import get_conn, _q, now as db_now
+            with get_conn() as conn:
+                cur = conn.cursor()
+                cur.execute(_q("SELECT id,email,candidate_name,expires_at,used_at,revoked_at FROM invites WHERE token=?"), (invite_token,))
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(404, "Invite not found")
+                inv = dict(row)
+                if inv.get('revoked_at'):
+                    raise HTTPException(410, "Invite revoked")
+                if inv.get('expires_at') and float(inv['expires_at']) < db_now():
+                    raise HTTPException(410, "Invite expired")
+                invite_id = inv['id']
+                if not candidate_email and inv.get('email'):
+                    candidate_email = inv.get('email')
+                if not candidate_name and inv.get('candidate_name'):
+                    candidate_name = inv.get('candidate_name')
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Invite lookup failed: {e}")
 
     import hashlib, time
     cache_key = hashlib.sha256(f"{resume}\n---\n{jd}".encode()).hexdigest()
@@ -291,8 +329,20 @@ async def create_interview(
     state.access_token = secrets.token_urlsafe(24)
     state.created_at = time.time()
     state.updated_at = time.time()
+    state.invite_id = invite_id
+    state.candidate_name = (candidate_name or "").strip() or None
+    state.candidate_email = (candidate_email or "").strip() or None
     sessions[session_id] = state
     save_session(session_id, state)
+    # mark invite used
+    if invite_id:
+        try:
+            from db import get_conn, _q, now as db_now
+            with get_conn() as conn:
+                cur = conn.cursor()
+                cur.execute(_q("UPDATE invites SET used_at=?, session_id=? WHERE id=? AND used_at IS NULL"), (db_now(), session_id, invite_id))
+        except Exception as e:
+            logger.warning(f"Failed to mark invite used: {e}")
 
     _write_latest_interview(resume, jd)
 

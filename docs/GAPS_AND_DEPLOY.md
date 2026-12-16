@@ -1,88 +1,65 @@
-# Gaps & Deployment Plan
+# Gaps & Deployment / Fix Status
 
-## Current deployed target (requested)
-- **Frontend:** Vercel (static `client/`)
-- **Backend:** Render (Docker, single service running `server/bot.py`)
-- **Current version:** code in this workspace (contains local uncommitted changes). Remote repo has the older starter version.
+## Deployed (current)
+- **Frontend (Vercel):** https://screeninginterviewui.vercel.app (root `client/`)
+- **Backend (Render Docker):** https://screening-interview-059e.onrender.com
+- Repo: https://github.com/Sivasindhuja/Screening_Interview
 
-## Why I cannot deploy from this environment
-- No `vercel` / `render` CLI installed here.
-- No Vercel/Render account login or API tokens available.
-- I can prepare deploy-ready code/config and push commits if you confirm, but actual Vercel/Render deployment must be triggered from your connected accounts.
-
-## Deploy current version (now)
-### Render (backend)
-1. Push this repo to GitHub.
-2. Render -> New Web Service -> connect repo.
-3. Runtime: Docker (uses `Dockerfile` / `render.yaml`).
-4. Set env vars:
-   - `GOOGLE_API_KEY`
-   - `DEEPGRAM_API_KEY`
-   - `GEMINI_MODEL=gemini-2.5-flash-lite`
-   - `ALLOWED_ORIGINS=https://<your-vercel-app>.vercel.app`
-   - `ALLOWED_ORIGIN_REGEX=https://.*\.vercel\.app`
-5. Deploy. Health check: `/api/health`.
-
-### Vercel (frontend)
-1. Vercel -> New Project -> import same repo.
-2. Set Root Directory to `client`.
-3. Edit `client/config.js` before deploy (or redeploy after):
-   ```js
-   window.APP_CONFIG = {
-     API_BASE: "https://<your-render-service>.onrender.com",
-     VOICE_BASE: "https://<your-render-service>.onrender.com"
-   };
-   ```
-4. Deploy.
-
-## Gaps to fix for next version (requested)
+## Fixed in next version (implemented)
 
 ### Auth & admin
-- [ ] Real auth (admin/company + candidate/demo users)
-- [ ] Demo test accounts (seeded)
-- [ ] Invite link management (create/list/revoke/expire)
-- [ ] Candidate join via invite link
-- [ ] Admin dashboard (sessions, reports, invites, rubric)
+- [x] Email/password auth (`/api/auth/login`, `/api/auth/register`, `/api/auth/me`)
+- [x] Seeded demo accounts:
+  - `admin@demo.local` / `Admin@123`
+  - `candidate@demo.local` / `Candidate@123`
+- [x] Invite link management (create/list/revoke, invite token lookup)
+- [x] Candidate join via invite token (`?invite=...` captured by UI; invite validated/marked used on create)
+- [x] Admin panel in UI (login, create invite, list invites/sessions)
+- [x] Admin sessions endpoint (`/api/admin/sessions`)
 
-### Durable free infra (zero cost / low OOM)
-- [ ] Use DATABASE_URL (Neon/Supabase Postgres free tier) when provided; fallback to local SQLite for demo
-- [ ] Avoid in-memory-only critical state
-- [ ] File storage strategy for free tier (DB for structured data; no large blobs in memory)
+### Durable free infra (zero cost)
+- [x] SQLite-only persistence (`server/data/app.db`) for users/invites/audit/sessions (no Postgres)
+- [x] Session/report storage in SQLite (single-instance durable across normal restarts; Render free disk may still be ephemeral on redeploys)
+- [ ] External always-free durable DB (not added; user chose no Postgres)
 
 ### Security/compliance
-- [ ] Password hashing / secure sessions/JWT
-- [ ] RBAC (admin vs candidate)
-- [ ] CSRF/CORS/rate-limit hardening
-- [ ] Input validation + upload limits + safe parsing
-- [ ] PII consent + retention/deletion controls
-- [ ] Audit log for admin actions
-- [ ] Prompt-injection/red-team test cases
+- [x] PBKDF2 password hashing (stdlib) + JWT auth tokens
+- [x] Admin RBAC on admin endpoints
+- [x] Session access token required for session/report/transcript/progress/answer when present
+- [x] Basic rate limiting (create/extract) + upload size limit
+- [x] Consent checkbox required before interview creation
+- [x] Audit log table + audit entries for key actions
+- [x] Prompt-injection hardening in prompts (untrusted input)
+- [ ] Full RBAC ownership on every session endpoint (partial)
+- [ ] PII retention/deletion workflow UI/API (partial/manual)
+- [ ] Formal compliance certification (out of scope)
 
 ### Voice/UX robustness
-- [ ] Reconnect/resume session
-- [ ] Per-question timers/timebox
-- [ ] Better silence/nudge/retry state machine
-- [ ] Latency metrics (STT/LLM/TTS) surfaced in logs/report
-- [ ] Graceful provider failure handling
+- [x] Rule-first turn router + LLM fallback; retry-once for incomplete answers
+- [x] Silence nudge / barge-in handling (existing)
+- [ ] Reconnect/resume UX (partial: session/token persisted)
+- [ ] Per-question hard timer UI
+- [ ] End-to-end latency metrics dashboard
 
 ### Evaluation quality/rigor
-- [ ] Strict JSON schema validation for model outputs
-- [ ] Evidence quotes per criterion
-- [ ] Confidence/insufficient-evidence labels
-- [ ] Must-have/knockout rubric rules
-- [ ] Calibration anchors in rubric
+- [x] Rubric-driven question generation/evaluation
+- [x] Post-interview batch evaluation + report
+- [ ] Strict JSON schema validation with evidence/confidence/insufficient-evidence fields
+- [ ] Knockout/must-have rules
 
 ### Polish
-- [ ] Admin UI + candidate UI cleanup
-- [ ] Transcript PDF/MD export
-- [ ] Static copy driven by config
-- [ ] Better error states/loading/reconnect UI
-- [ ] README/deploy docs/tests
+- [x] Transcript download (Markdown/JSON)
+- [x] Config-driven UI values (`/api/config`)
+- [x] Invite banner/consent in UI
+- [x] Admin panel UI
+- [ ] PDF export
+- [ ] Full E2E/browser/WebRTC automated tests
 
-## Proposed implementation order
-1. DB abstraction + auth + demo users + invite links
-2. Admin/candidate APIs + UI
-3. Security/compliance controls + tests
-4. Voice robustness + metrics
-5. Evaluation schema/rigor + polished reports
-6. Final deploy docs + smoke test
+## Tests run
+- `python -m py_compile` passed for changed server files.
+- `pytest -q`: 18 passed, 19 skipped (existing test suite).
+- TestClient smoke: config, auth login, invite create/list/lookup, admin sessions, unauthorized check passed.
+
+## Notes
+- Render free tier cold-starts; first request may take ~30-60s.
+- SQLite on Render free may reset on redeploy; acceptable for zero-cost demo (no Postgres).
