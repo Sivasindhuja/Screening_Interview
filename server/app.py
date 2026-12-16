@@ -264,7 +264,13 @@ async def create_interview(
     if not resume:
         raise HTTPException(400, "Resume is required — upload a file or paste text.")
     if not jd:
-        raise HTTPException(400, "Job description is required — upload a file or paste text.")
+        # Default to rubric role description (company-configured screening)
+        try:
+            from interview.rubric_config import load_rubric, rubric_for_prompt
+            r = load_rubric()
+            jd = rubric_for_prompt(r)
+        except Exception:
+            jd = "General screening interview for the configured role."
     if str(consent).lower() not in {"1","true","yes","on"}:
         raise HTTPException(400, "Consent is required before starting the interview.")
 
@@ -314,9 +320,13 @@ async def create_interview(
                 logger.info("Dedup (locked): reusing cached interview")
                 state = deepcopy(cached2[1])
             else:
-                state = await controller.create_interview(resume=resume, job_description=jd)
+                try:
+                    state = await controller.create_interview(resume=resume, job_description=jd)
+                except Exception as e:
+                    logger.exception(f"Question generation failed: {e}")
+                    raise HTTPException(502, f"Could not generate screening questions. Check model/API key configuration. ({str(e)[:180]})")
                 if not state or not state.questions:
-                    raise HTTPException(500, "LLM failed to generate interview questions")
+                    raise HTTPException(500, "LLM failed to generate screening questions")
                 _generation_cache[cache_key] = (time.time(), state)
                 state = deepcopy(state)
                 for k, (ts, _) in list(_generation_cache.items()):

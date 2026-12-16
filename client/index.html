@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>InterviewPrep AI — Your AI Mock Interview Partner</title>
+<title>InterviewPrep AI — Role Screening Interview</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -30,7 +30,7 @@
   <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
     <div class="flex items-center gap-3 cursor-pointer" onclick="showHome()">
       <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold shadow">✦</div>
-      <div><div class="font-bold leading-none tracking-tight">InterviewPrep AI</div><div class="text-[11px] text-zinc-500 font-medium tracking-wide uppercase">AI Mock Interviews</div></div>
+      <div><div class="font-bold leading-none tracking-tight">InterviewPrep AI</div><div class="text-[11px] text-zinc-500 font-medium tracking-wide uppercase">Role Screening</div></div>
     </div>
     <div class="flex items-center gap-3">
       <span class="hidden sm:inline text-xs px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">~10 min • 6 questions • voice</span>
@@ -49,7 +49,7 @@
       <div class="w-9 h-9 rounded-xl bg-zinc-900 flex items-center justify-center text-white font-bold">✦</div>
       <span class="font-bold tracking-tight">InterviewPrep AI</span>
     </div>
-    <button onclick="showUpload()" class="text-sm font-medium text-zinc-600 hover:text-zinc-900">Sign in</button>
+    <button onclick="showUpload()" class="text-sm font-medium text-zinc-600 hover:text-zinc-900">Admin / Recruiter</button>
   </nav>
 
   <div class="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 grid lg:grid-cols-2 gap-10 items-center py-8 sm:py-12">
@@ -57,12 +57,12 @@
     <div>
       <div class="inline-flex items-center gap-2 text-xs font-semibold tracking-widest uppercase text-indigo-600 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-full">New • Voice-first mock interviews</div>
       <h1 class="mt-5 text-4xl sm:text-5xl font-extrabold tracking-tight leading-[0.95] text-zinc-900">InterviewPrep <span class="bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent">AI</span></h1>
-      <p class="mt-3 text-lg sm:text-xl text-zinc-600 leading-relaxed">Our AI takes your mock interview — so you walk into the real one ready.</p>
-      <p class="mt-3 text-sm text-zinc-500 max-w-xl">Upload your resume + job description. We craft personalized questions, run a realistic voice interview, and give you clear feedback. No questions leak before your turn.</p>
+      <p class="mt-3 text-lg sm:text-xl text-zinc-600 leading-relaxed">A quick voice screening to verify role fundamentals before the real interview.</p>
+      <p class="mt-3 text-sm text-zinc-500 max-w-xl">Upload your resume. We’ll run a short voice screening based on the role’s required fundamentals and give the team a clear report.</p>
 
       <div class="mt-8 flex flex-col sm:flex-row gap-3">
-        <button onclick="showUpload()" class="px-7 py-3.5 rounded-xl bg-zinc-900 text-white font-semibold shadow-lg shadow-zinc-900/10 hover:bg-zinc-800 transition flex items-center justify-center gap-2">Click to continue <span>→</span></button>
-        <button onclick="showUpload(true)" class="px-6 py-3.5 rounded-xl bg-white border border-zinc-200 font-medium hover:bg-zinc-50 flex items-center justify-center gap-2">▶ Watch how it works</button>
+        <button onclick="showUpload()" class="px-7 py-3.5 rounded-xl bg-zinc-900 text-white font-semibold shadow-lg shadow-zinc-900/10 hover:bg-zinc-800 transition flex items-center justify-center gap-2">Start screening <span>→</span></button>
+        <button onclick="showUpload(true)" class="px-6 py-3.5 rounded-xl bg-white border border-zinc-200 font-medium hover:bg-zinc-50 flex items-center justify-center gap-2">▶ Try demo</button>
       </div>
 
       <div class="mt-6 flex items-center gap-4 text-xs text-zinc-500">
@@ -83,7 +83,7 @@
       <div class="absolute -inset-4 bg-gradient-to-br from-indigo-100 via-violet-100 to-fuchsia-100 rounded-[2rem] blur-2xl opacity-60"></div>
       <div class="relative bg-zinc-900 rounded-[1.5rem] p-4 sm:p-5 shadow-2xl border border-zinc-800">
         <div class="flex items-center justify-between text-white/80 text-xs">
-          <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> InterviewPrep AI • Mock Interview</span>
+          <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> InterviewPrep AI • Screening Interview</span>
           <span class="mono bg-white/10 px-2 py-1 rounded-full">10:00</span>
         </div>
         <div class="mt-4 grid grid-cols-2 gap-3">
@@ -133,7 +133,7 @@
 
     <div class="text-center mb-6">
       <h2 class="text-2xl sm:text-3xl font-bold tracking-tight">Upload your details</h2>
-      <p class="text-sm text-zinc-500 mt-1">We’ll tailor the interview to your resume and the exact role — questions stay hidden until you’re in the room.</p>
+      <p class="text-sm text-zinc-500 mt-1">We’ll tailor the screening to your resume and the role’s required fundamentals — questions stay hidden until you’re in the room.</p>
     </div>
 
     <div id="uploadGrid" class="grid lg:grid-cols-2 gap-6">
@@ -155,7 +155,7 @@
 
       <div class="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 shadow-sm">
         <div class="flex items-center justify-between mb-4">
-          <h3 class="font-semibold flex items-center gap-2">💼 Job Description</h3>
+          <h3 class="font-semibold flex items-center gap-2">💼 Job Description <span class="text-xs font-normal text-zinc-400">(optional — company-configured)</span></h3>
           <span class="text-xs text-zinc-500 bg-zinc-100 px-2 py-1 rounded-full">PDF / TXT or paste</span>
         </div>
         <label id="jdDrop" class="block border-2 border-dashed border-zinc-200 rounded-xl p-6 text-center cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/50 transition">
@@ -165,22 +165,22 @@
           <p id="jdFileName" class="text-xs text-zinc-500 mt-1">No file chosen</p>
         </label>
         <div class="relative my-4"><div class="absolute inset-0 flex items-center"><div class="w-full border-t border-zinc-200"></div></div><div class="relative flex justify-center"><span class="bg-white px-3 text-xs text-zinc-400">or paste text</span></div></div>
-        <textarea id="jdText" rows="9" placeholder="Paste job description here..." class="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
+        <textarea id="jdText" rows="9" placeholder="Optional: paste job description (if provided by recruiter)..." class="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
         <p class="text-xs text-zinc-400 mt-2"><span id="jdChar">0</span> chars • <button id="clearJD" class="underline">clear</button></p>
       </div>
     </div>
 
     <div id="generateBar" class="mt-6 bg-white rounded-2xl border border-zinc-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
       <div class="text-sm">
-        <div class="font-medium">Ready to personalize your interview?</div>
-        <div class="text-zinc-500 text-xs mt-0.5">We’ll generate your questions privately — you won’t see them until the interview starts.</div>
+        <div class="font-medium">Ready for your screening interview?</div>
+        <div class="text-zinc-500 text-xs mt-0.5">We’ll prepare role-based screening questions privately — you won’t see them until the interview starts.</div>
         <label class="mt-2 flex items-start gap-2 text-xs text-zinc-600"><input id="consentBox" type="checkbox" class="mt-0.5"> <span>I consent to this screening interview, including processing my resume/JD/voice answers for evaluation. I understand this is a screening aid and not an automated hiring decision.</span></label>
         <div id="inviteBanner" class="hidden mt-2 text-xs p-2 rounded bg-indigo-50 border border-indigo-200 text-indigo-800"></div>
       </div>
       <div class="flex items-center gap-2 w-full sm:w-auto">
         <button id="demoBtn" class="hidden sm:inline-flex text-xs px-4 py-2 rounded-xl bg-white border border-zinc-200 font-medium">Load demo</button>
         <button id="generateBtn" class="flex-1 sm:flex-none px-6 py-3 rounded-xl bg-zinc-900 text-white font-semibold hover:bg-zinc-800 disabled:opacity-40 flex items-center justify-center gap-2 whitespace-nowrap">
-          <span id="genLabel">Generate interview →</span><span id="genSpinner" class="hidden w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span>
+          <span id="genLabel">Start screening setup →</span><span id="genSpinner" class="hidden w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span>
         </button>
       </div>
     </div>
@@ -205,15 +205,15 @@
 
     <div class="mt-6 space-y-3" id="genSteps">
       <div data-step="1" class="flex gap-3 p-3 rounded-xl border bg-white border-zinc-200 opacity-60"><div class="w-7 h-7 rounded-full bg-zinc-100 flex items-center justify-center text-xs">1</div><div><div class="text-sm font-medium">Scanning your resume</div><div class="text-xs text-zinc-500">Extracting skills, projects & experience</div></div><span class="ml-auto text-xs">…</span></div>
-      <div data-step="2" class="flex gap-3 p-3 rounded-xl border bg-white border-zinc-200 opacity-60"><div class="w-7 h-7 rounded-full bg-zinc-100 flex items-center justify-center text-xs">2</div><div><div class="text-sm font-medium">Decoding the job description</div><div class="text-xs text-zinc-500">Aligning requirements & key competencies</div></div><span class="ml-auto text-xs">…</span></div>
+      <div data-step="2" class="flex gap-3 p-3 rounded-xl border bg-white border-zinc-200 opacity-60"><div class="w-7 h-7 rounded-full bg-zinc-100 flex items-center justify-center text-xs">2</div><div><div class="text-sm font-medium">Understanding the role requirements</div><div class="text-xs text-zinc-500">Aligning requirements & key competencies</div></div><span class="ml-auto text-xs">…</span></div>
       <div data-step="3" class="flex gap-3 p-3 rounded-xl border bg-white border-zinc-200 opacity-60"><div class="w-7 h-7 rounded-full bg-zinc-100 flex items-center justify-center text-xs">3</div><div><div class="text-sm font-medium">Crafting your interview</div><div class="text-xs text-zinc-500">Writing personalized, role-specific questions</div></div><span class="ml-auto text-xs">…</span></div>
       <div data-step="4" class="flex gap-3 p-3 rounded-xl border bg-white border-zinc-200 opacity-60"><div class="w-7 h-7 rounded-full bg-zinc-100 flex items-center justify-center text-xs">4</div><div><div class="text-sm font-medium">Finalizing the experience</div><div class="text-xs text-zinc-500">Setting up your voice interview room</div></div><span class="ml-auto text-xs">…</span></div>
     </div>
 
     <p class="text-xs text-zinc-500 mt-4 text-center">Your questions are being generated privately and will be revealed by voice during the interview.</p>
     <div id="genReadyBox" class="hidden mt-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-      <span class="text-sm font-medium text-emerald-800">✓ Your interview is ready</span>
-      <button id="startInterviewBtn" class="px-5 py-2 rounded-xl bg-zinc-900 text-white text-sm font-semibold hover:bg-zinc-800">Start interview →</button>
+      <span class="text-sm font-medium text-emerald-800">✓ Your screening is ready</span>
+      <button id="startInterviewBtn" class="px-5 py-2 rounded-xl bg-zinc-900 text-white text-sm font-semibold hover:bg-zinc-800">Join screening →</button>
     </div>
     <div id="genErrorBox" class="hidden mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700"></div>
   </div>
@@ -224,7 +224,7 @@
   <div class="w-full max-w-lg bg-white rounded-[1.5rem] border border-zinc-200 shadow-2xl p-6 sm:p-8">
     <div class="flex items-center gap-3">
       <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white">✦</div>
-      <div><div class="font-semibold">Evaluating your answers</div><div class="text-xs text-zinc-500">Scoring each response and preparing feedback</div></div>
+      <div><div class="font-semibold">Evaluating screening answers</div><div class="text-xs text-zinc-500">Scoring each response and preparing feedback</div></div>
       <div class="ml-auto mono text-xs px-2 py-1 rounded-full bg-zinc-900 text-white" id="evalPercent">0%</div>
     </div>
 
@@ -250,7 +250,7 @@
   <div class="flex items-center justify-between px-4 py-3 text-white/90">
     <div class="flex items-center gap-3">
       <span class="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center">✦</span>
-      <span class="text-sm font-medium hidden sm:inline">InterviewPrep AI • Mock Interview</span>
+      <span class="text-sm font-medium hidden sm:inline">InterviewPrep AI • Screening Interview</span>
       <span class="text-xs px-2 py-1 rounded-full bg-white/10 border border-white/10 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span id="meetStatus">Connecting…</span></span>
     </div>
     <div class="flex items-center gap-2">
@@ -376,14 +376,14 @@
     </div>
 
     <div class="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-      <button onclick="restartFlow()" class="px-6 py-3 rounded-xl bg-zinc-900 text-white font-semibold hover:bg-zinc-800">Practice again →</button>
+      <button onclick="restartFlow()" class="px-6 py-3 rounded-xl bg-zinc-900 text-white font-semibold hover:bg-zinc-800">Start new screening →</button>
       <button onclick="showHome()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Back to home</button>
       <button id="downloadBtn" onclick="downloadTranscript()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Download transcript</button>
     </div>
 
     <div class="mt-8 p-4 rounded-2xl bg-indigo-50 border border-indigo-200">
       <div class="text-sm font-semibold text-indigo-900">Tip for next time</div>
-      <p class="text-sm text-indigo-800/80 mt-1">Use the STAR method (Situation, Task, Action, Result) and keep each answer under 90 seconds. Try another mock with a different job description to broaden coverage.</p>
+      <p class="text-sm text-indigo-800/80 mt-1">Use the STAR method (Situation, Task, Action, Result) and keep each answer under 90 seconds. Use the next screening to practice clearer, more structured answers.</p>
     </div>
   </div>
 </section>
@@ -895,7 +895,7 @@ async function handleGenerate(){
     if(t) jdText=t;
   }
   if(!resumeText){ toast('Please upload or paste your resume'); return; }
-  if(!jdText){ toast('Please upload or paste the job description'); return; }
+  // JD is optional for candidate-led screening; backend uses company rubric/default.
 
   resumeCache=resumeText; jdCache=jdText;
 
@@ -943,13 +943,13 @@ sessionToken=data.session_token||null;
       el.querySelector('span').textContent='done'; el.querySelector('span').className='ml-auto text-xs text-emerald-600 font-semibold';
     });
     $('genReadyBox').classList.remove('hidden');
-    $('generateBtn').disabled=false; $('genLabel').textContent='Generate interview →'; $('genSpinner').classList.add('hidden');
-    toast('Interview ready — click Start interview');
+    $('generateBtn').disabled=false; $('genLabel').textContent='Start screening setup →'; $('genSpinner').classList.add('hidden');
+    toast('Interview ready — click Join screening');
   }catch(e){
     clearInterval(genAnimIv);
     $('genErrorBox').textContent='Could not prepare interview: '+ e.message;
     $('genErrorBox').classList.remove('hidden');
-    $('generateBtn').disabled=false; $('genLabel').textContent='Generate interview →'; $('genSpinner').classList.add('hidden');
+    $('generateBtn').disabled=false; $('genLabel').textContent='Start screening setup →'; $('genSpinner').classList.add('hidden');
     setGenProgress(100);
   } finally {
     isGenerating=false;

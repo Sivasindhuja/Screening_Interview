@@ -6,77 +6,15 @@ import re
 from dotenv import load_dotenv
 from loguru import logger
 
-from pipecat.frames.frames import (
-    EndFrame,
-    LLMContextFrame,
-    LLMFullResponseEndFrame,
-    LLMTextFrame,
-)
-
-from pipecat.pipeline.pipeline import Pipeline
-from pipecat.pipeline.worker import PipelineWorker
-from pipecat.workers.runner import WorkerRunner
-
-from pipecat.processors.frame_processor import (
-    FrameDirection,
-    FrameProcessor,
-)
-
-from pipecat.processors.aggregators.llm_context import (
-    LLMContext,
-)
-
-from pipecat.services.google.llm import GoogleLLMService
-
 from interview.prompts import ANSWER_EVALUATION_PROMPT
 from interview.llm_config import gemini_model
 from interview.rubric_config import load_rubric, rubric_for_prompt
 
-
 load_dotenv()
 
 
-class ResponseCollector(FrameProcessor):
-
-    def __init__(self):
-        super().__init__()
-
-        self.response = ""
-
-        self.response_complete = asyncio.Event()
-
-    async def process_frame(
-        self,
-        frame,
-        direction: FrameDirection,
-    ):
-        await super().process_frame(
-            frame,
-            direction,
-        )
-
-        if isinstance(frame, LLMTextFrame):
-
-            self.response += frame.text
-
-        elif isinstance(
-            frame,
-            LLMFullResponseEndFrame,
-        ):
-
-            logger.info("LLM answer evaluation completed")
-
-            self.response_complete.set()
-
-        await self.push_frame(
-            frame,
-            direction,
-        )
-
-
 def parse_json_response(response: str):
-
-    raw = response.strip()
+    raw = (response or "").strip()
     fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", raw, re.DOTALL | re.IGNORECASE)
     if fence_match:
         raw = fence_match.group(1).strip()
@@ -112,22 +50,19 @@ def _parse_score(raw, weight: int) -> int:
 
 
 async def _evaluate_once(prompt: str, model: str, timeout: int = 45) -> str:
-    llm = GoogleLLMService(
-        api_key=os.getenv("GOOGLE_API_KEY"),
-        settings=GoogleLLMService.Settings(model=model),
-    )
-    collector = ResponseCollector()
-    pipeline = Pipeline([llm, collector])
-    worker = PipelineWorker(pipeline)
-    runner = WorkerRunner()
-    context = LLMContext(messages=[{"role": "user", "content": prompt}])
-    await worker.queue_frame(LLMContextFrame(context=context))
-    await worker.queue_frame(EndFrame())
-    await runner.add_workers(worker)
-    await asyncio.wait_for(runner.run(), timeout=timeout)
-    if not collector.response or not collector.response.strip():
+    """Direct Gemini SDK call (no Pipecat pipeline/signals)."""
+    from google import genai
+
+    client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+
+    def _call(m):
+        return client.models.generate_content(model=m, contents=prompt)
+
+    response = await asyncio.wait_for(asyncio.to_thread(_call, model), timeout=timeout)
+    text = (getattr(response, "text", None) or "").strip()
+    if not text:
         raise RuntimeError("Empty LLM response")
-    return collector.response
+    return text
 
 
 async def evaluate_answer(

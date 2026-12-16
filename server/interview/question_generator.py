@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -5,85 +6,20 @@ import re
 from dotenv import load_dotenv
 from loguru import logger
 
-from pipecat.frames.frames import (
-    EndFrame,
-    LLMContextFrame,
-    LLMFullResponseEndFrame,
-    LLMTextFrame,
-)
-
-from pipecat.pipeline.pipeline import Pipeline
-from pipecat.pipeline.worker import PipelineWorker
-from pipecat.workers.runner import WorkerRunner
-
-from pipecat.processors.frame_processor import (
-    FrameDirection,
-    FrameProcessor,
-)
-from pipecat.processors.aggregators.llm_context import (
-    LLMContext,
-)
-
-from pipecat.services.google.llm import GoogleLLMService
-
 from interview.prompts import QUESTION_GENERATION_PROMPT
-from interview.llm_config import gemini_model
+from interview.llm_config import gemini_model_candidates
 from interview.rubric_config import load_rubric, rubric_for_prompt
 
-
 load_dotenv()
-
-import asyncio
-
-
-class ResponseCollector(FrameProcessor):
-
-    def __init__(self):
-        super().__init__()
-
-        self.response = ""
-
-        self.response_complete = asyncio.Event()
-
-    async def process_frame(
-        self,
-        frame,
-        direction: FrameDirection,
-    ):
-        await super().process_frame(
-            frame,
-            direction,
-        )
-
-        if isinstance(frame, LLMTextFrame):
-
-            self.response += frame.text
-
-        elif isinstance(
-            frame,
-            LLMFullResponseEndFrame,
-        ):
-
-            logger.info("LLM response generation completed")
-
-            self.response_complete.set()
-
-        await self.push_frame(
-            frame,
-            direction,
-        )
 
 
 def parse_json_response(response: str):
     """Robust JSON extraction: handles markdown fences, preamble, and extracts first JSON object."""
-    raw = response.strip()
-    # Try to extract fenced JSON block (case-insensitive)
+    raw = (response or "").strip()
     fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", raw, re.DOTALL | re.IGNORECASE)
     if fence_match:
         raw = fence_match.group(1).strip()
     else:
-        # No fence: try to find first {...} JSON object
-        # If response has preamble like "Here is the JSON:", extract from first { to last }
         first_brace = raw.find("{")
         last_brace = raw.rfind("}")
         if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
@@ -91,9 +27,8 @@ def parse_json_response(response: str):
             try:
                 return json.loads(candidate)
             except Exception:
-                pass  # fall through to direct parse
+                pass
     raw = raw.strip()
-    # strip leftover fence markers
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?", "", raw, flags=re.IGNORECASE).strip()
     if raw.endswith("```"):
@@ -135,24 +70,20 @@ def validate_questions(data, expected_count: int = 6) -> list:
     return questions
 
 
-async def _generate_once(prompt: str, model: str, timeout: int = 30) -> str:
-    """Single-attempt generation for a given model."""
-    llm = GoogleLLMService(
-        api_key=os.getenv("GOOGLE_API_KEY"),
-        settings=GoogleLLMService.Settings(model=model),
-    )
-    collector = ResponseCollector()
-    pipeline = Pipeline([llm, collector])
-    worker = PipelineWorker(pipeline)
-    runner = WorkerRunner()
-    context = LLMContext(messages=[{"role": "user", "content": prompt}])
-    await worker.queue_frame(LLMContextFrame(context=context))
-    await worker.queue_frame(EndFrame())
-    await runner.add_workers(worker)
-    await asyncio.wait_for(runner.run(), timeout=timeout)
-    if not collector.response or not collector.response.strip():
+async def _generate_once(prompt: str, model: str, timeout: int = 45) -> str:
+    """Direct Gemini SDK call (no Pipecat pipeline/signals)."""
+    from google import genai
+
+    client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+
+    def _call(m):
+        return client.models.generate_content(model=m, contents=prompt)
+
+    response = await asyncio.wait_for(asyncio.to_thread(_call, model), timeout=timeout)
+    text = (getattr(response, "text", None) or "").strip()
+    if not text:
         raise RuntimeError("Empty LLM response")
-    return collector.response
+    return text
 
 
 async def generate_questions(
@@ -169,11 +100,18 @@ async def generate_questions(
         rubric=rubric_for_prompt(rubric),
         question_count=question_count,
     )
-    model = gemini_model()
-
-    logger.info(f"QuestionGen model={model} count={question_count}")
-    raw = await _generate_once(prompt, model, timeout=45)
-    logger.info(f"Raw LLM response (model={model}):\n{raw}")
-    data = parse_json_response(raw)
-    questions = validate_questions(data, expected_count=question_count)
-    return questions
+    last_err = None
+    for model in gemini_model_candidates():
+        try:
+            logger.info(f"QuestionGen model={model} count={question_count}")
+            raw = await _generate_once(prompt, model, timeout=45)
+            logger.info(f"Raw LLM response (model={model}):\n{raw}")
+            data = parse_json_response(raw)
+            questions = validate_questions(data, expected_count=question_count)
+            return questions
+        except Exception as e:
+            last_err = e
+            logger.warning(f"QuestionGen failed with model {model}: {e}")
+    if last_err:
+        raise last_err
+    raise RuntimeError("Question generation failed")
