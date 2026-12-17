@@ -36,7 +36,7 @@
       <span class="hidden sm:inline text-xs px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">~10 min • 6 questions • voice</span>
       <span id="headerStatus" class="text-xs px-2.5 py-1 rounded-full bg-white border border-zinc-200 flex items-center gap-1.5"><span id="statusDot" class="w-2 h-2 rounded-full bg-zinc-300"></span><span id="statusText">Idle</span></span>
       <span id="headerTimer" class="hidden mono text-xs px-2.5 py-1 rounded-full bg-zinc-900 text-white">10:00</span>
-      <button onclick="toggleAdminPanel()" class="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50">Admin</button>
+      <a href="/admin" class="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50">Admin</a>
     </div>
   </div>
 </header>
@@ -136,7 +136,7 @@
       <p class="text-sm text-zinc-500 mt-1">We’ll tailor the screening to your resume and the role’s required fundamentals — questions stay hidden until you’re in the room.</p>
     </div>
 
-    <div id="uploadGrid" class="grid lg:grid-cols-2 gap-6">
+    <div id="uploadGrid" class="grid lg:grid-cols-1 gap-6 max-w-3xl mx-auto">
       <div class="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 shadow-sm">
         <div class="flex items-center justify-between mb-4">
           <h3 class="font-semibold flex items-center gap-2">📄 Resume</h3>
@@ -151,23 +151,15 @@
         <div class="relative my-4"><div class="absolute inset-0 flex items-center"><div class="w-full border-t border-zinc-200"></div></div><div class="relative flex justify-center"><span class="bg-white px-3 text-xs text-zinc-400">or paste text</span></div></div>
         <textarea id="resumeText" rows="9" placeholder="Paste resume text here..." class="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
         <p class="text-xs text-zinc-400 mt-2"><span id="resumeChar">0</span> chars • <button id="clearResume" class="underline">clear</button></p>
-      </div>
-
-      <div class="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 shadow-sm">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="font-semibold flex items-center gap-2">💼 Job Description <span class="text-xs font-normal text-zinc-400">(optional — company-configured)</span></h3>
-          <span class="text-xs text-zinc-500 bg-zinc-100 px-2 py-1 rounded-full">PDF / TXT or paste</span>
+        <div class="grid sm:grid-cols-2 gap-3 mt-4">
+          <input id="candidateNameInput" class="w-full rounded-lg border px-3 py-2 text-sm" placeholder="Your name (optional)">
+          <input id="candidateEmailInput" class="w-full rounded-lg border px-3 py-2 text-sm" placeholder="Your email (optional)">
         </div>
-        <label id="jdDrop" class="block border-2 border-dashed border-zinc-200 rounded-xl p-6 text-center cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/50 transition">
-          <input id="jdFile" type="file" accept=".pdf,.docx,.doc,.txt,.md" class="hidden" />
-          <div class="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center mx-auto mb-2">📋</div>
-          <p class="text-sm font-medium">Drop JD file or <span class="text-indigo-600 underline">browse</span></p>
-          <p id="jdFileName" class="text-xs text-zinc-500 mt-1">No file chosen</p>
-        </label>
-        <div class="relative my-4"><div class="absolute inset-0 flex items-center"><div class="w-full border-t border-zinc-200"></div></div><div class="relative flex justify-center"><span class="bg-white px-3 text-xs text-zinc-400">or paste text</span></div></div>
-        <textarea id="jdText" rows="9" placeholder="Optional: paste job description (if provided by recruiter)..." class="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"></textarea>
-        <p class="text-xs text-zinc-400 mt-2"><span id="jdChar">0</span> chars • <button id="clearJD" class="underline">clear</button></p>
       </div>
+      <!-- JD is company-configured; hidden from candidate -->
+      <input id="jdText" type="hidden" value="">
+      <input id="jdFile" type="file" class="hidden" />
+      <span id="jdFileName" class="hidden"></span><span id="jdChar" class="hidden">0</span><button id="clearJD" class="hidden"></button>
     </div>
 
     <div id="generateBar" class="mt-6 bg-white rounded-2xl border border-zinc-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -389,6 +381,25 @@
 </section>
 
 
+
+<!-- RESULT SCREEN (candidate-facing) -->
+<section id="resultScreen" class="hidden flex-1">
+  <div class="max-w-2xl mx-auto px-4 sm:px-6 py-16 text-center">
+    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">Screening complete</div>
+    <h2 class="text-3xl font-bold tracking-tight mt-4">Thank you for completing the screening</h2>
+    <p class="text-zinc-600 mt-3">Your responses have been recorded. Our team will review your screening and get back to you soon.</p>
+    <div class="mt-8 bg-white rounded-2xl border border-zinc-200 p-6 text-left">
+      <div class="text-sm font-semibold text-zinc-900">What happens next</div>
+      <ul class="mt-3 text-sm text-zinc-600 space-y-2 list-disc list-inside">
+        <li>Your answers are evaluated against the role's screening criteria.</li>
+        <li>The hiring team reviews the results and transcript.</li>
+        <li>If there’s a match, we’ll contact you about the next steps.</li>
+      </ul>
+    </div>
+    <div class="mt-6"><button onclick="showHome()" class="px-6 py-3 rounded-xl bg-zinc-900 text-white font-semibold hover:bg-zinc-800">Back to home</button></div>
+    <div class="hidden"><span id="overallScore"></span><span id="overallLabel"></span><ul id="strengthsList"></ul><ul id="improvementsList"></ul><div id="evaluationsList"></div><span id="reportQuestionCount"></span><button id="downloadBtn"></button></div>
+  </div>
+</section>
 <!-- ADMIN PANEL -->
 <section id="adminPanel" class="hidden fixed inset-0 z-50 bg-black/40 p-4 overflow-auto">
   <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-zinc-200 shadow-2xl p-5 mt-10">
@@ -465,6 +476,16 @@ function hideAll(){
   $('resultsScreen').classList.add('hidden');
   $('globalHeader').classList.add('hidden');
 }
+
+function showScreen(id){
+  ['homeScreen','uploadScreen','generatingScreen','interviewScreen','evaluatingScreen','resultScreen','adminPanel'].forEach(s=>{
+    const el=$(s); if(!el) return;
+    if(s==='adminPanel') return; // modal handled separately
+    el.classList.toggle('hidden', s!==id);
+  });
+  const globalHeader = $('globalHeader');
+  if(globalHeader) globalHeader.classList.toggle('hidden', id==='homeScreen');
+}
 function showHome(){
   hideAll(); $('homeScreen').classList.remove('hidden'); window.scrollTo(0,0);
 }
@@ -538,7 +559,7 @@ function applyProgress(p){
   const qEl=$('currentQuestion');
   if(!qEl) return;
   if(done){
-    qEl.textContent='Interview complete — wrapping up…';
+    qEl.textContent='Screening complete — thank you…';
     if($('meetProgress')) $('meetProgress').textContent='Done';
     if($('questionBadge')) $('questionBadge').textContent='Done';
     if($('progressBar')) $('progressBar').style.width='100%';
@@ -925,6 +946,10 @@ async function handleGenerate(){
     fd.append('jd_text', jdText);
     fd.append('consent', 'true');
     if(pendingInviteToken) fd.append('invite_token', pendingInviteToken);
+    const candName = (document.getElementById('candidateNameInput')?.value || '').trim();
+    const candEmail = (document.getElementById('candidateEmailInput')?.value || '').trim();
+    if(candName) fd.append('candidate_name', candName);
+    if(candEmail) fd.append('candidate_email', candEmail);
     const persistUrl = `${getApiBase()}/api/interview/create`;
     const r=await fetch(persistUrl,{method:'POST', body:fd});
     if(!r.ok){ const t=await r.text(); throw new Error(t.slice(0,300)); }
@@ -1144,42 +1169,8 @@ async function waitForReport(){
 }
 
 async function generateAndShowReport(){
-  if(reportInFlight) return;
-  reportInFlight=true;
-  stopProgressSync();
-  showEvaluating();
-  startEvalAnim();
-  setStatus('Evaluating answers…','amber');
-  applyProgress({ current_index:currentIdx, total:totalQs, question:'Interview complete — evaluating your answers…', done:true });
-  try{
-    const { score, evals, incomplete, raw, error, msg } = await waitForReport();
-    stopEvalAnim(!incomplete && !error);
-    if(incomplete){
-      hideEvaluating();
-      const answered = raw?.answered ?? raw?.answers?.length ?? '?';
-      const total = raw?.total ?? raw?.questions?.length ?? totalQs;
-      toast(`Interview ended before completion (${answered}/${total}) — no final score`);
-      showResults(null, evals, { incomplete:true, msg: msg || `Interview ended before completion (${answered}/${total} answered). Complete all 6 questions for a final score.` });
-    } else if(error){
-      const box=$('evalErrorBox');
-      if(box){ box.textContent=msg || 'Could not generate report.'; box.classList.remove('hidden'); }
-      toast(msg || 'Report generation failed');
-      reportInFlight=false;
-      return;
-    } else {
-      hideEvaluating();
-      showResults(score, evals, { strengths: raw?.strengths, improvements: raw?.improvements });
-    }
-  }catch(e){
-    stopEvalAnim(false);
-    const box=$('evalErrorBox');
-    if(box){ box.textContent=String(e.message||e); box.classList.remove('hidden'); }
-    toast('Could not generate report');
-    reportInFlight=false;
-    return;
-  }
-  hideEvaluating();
-  reportInFlight=false;
+  try{ if(sessionId) await fetch(`${getApiBase()}/api/interview/${sessionId}/report?${authQuery()}`, {method:'POST', headers: authHeaders()}); }catch(e){}
+  showScreen('resultScreen');
 }
 
 async function endInterview(){

@@ -371,6 +371,13 @@ try:
         async def _serve_custom():
             return FileResponse(str(_CLIENT_DIR / "index.html"))
 
+        @_runner_app.get("/admin", include_in_schema=False)
+        async def _serve_admin():
+            p = _CLIENT_DIR / "admin.html"
+            if p.exists():
+                return FileResponse(str(p))
+            return FileResponse(str(_CLIENT_DIR / "index.html"))
+
         @_runner_app.post("/api/extract", include_in_schema=False)
         async def _extract_runner(file: UploadFile = File(...)):
             from pypdf import PdfReader

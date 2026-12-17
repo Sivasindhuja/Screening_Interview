@@ -16,11 +16,13 @@ class InterviewController:
         self,
         resume: str,
         job_description: str,
+        rubric: dict | None = None,
     ) -> InterviewState:
 
         questions = await generate_questions(
             resume=resume,
             job_description=job_description,
+            rubric=rubric,
         )
 
         return InterviewState(

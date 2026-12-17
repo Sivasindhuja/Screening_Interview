@@ -281,12 +281,15 @@ async def create_interview(
     logger.info(f"Creating interview — resume {len(resume)} chars, JD {len(jd)} chars")
 
     invite_id = None
+    role_id = None
+    role_name = None
+    role_rubric = None
     if invite_token:
         try:
             from db import get_conn, _q, now as db_now
             with get_conn() as conn:
                 cur = conn.cursor()
-                cur.execute(_q("SELECT id,email,candidate_name,expires_at,used_at,revoked_at FROM invites WHERE token=?"), (invite_token,))
+                cur.execute(_q("SELECT id,email,candidate_name,role_id,role_name,rubric_json,expires_at,used_at,revoked_at FROM invites WHERE token=?"), (invite_token,))
                 row = cur.fetchone()
                 if not row:
                     raise HTTPException(404, "Invite not found")
@@ -296,14 +299,50 @@ async def create_interview(
                 if inv.get('expires_at') and float(inv['expires_at']) < db_now():
                     raise HTTPException(410, "Invite expired")
                 invite_id = inv['id']
+                role_id = inv.get('role_id')
+                role_name = inv.get('role_name')
+                try:
+                    role_rubric = json.loads(inv.get('rubric_json') or '{}') or None
+                except Exception:
+                    role_rubric = None
                 if not candidate_email and inv.get('email'):
                     candidate_email = inv.get('email')
                 if not candidate_name and inv.get('candidate_name'):
                     candidate_name = inv.get('candidate_name')
+            # load role details
+            if role_id:
+                with get_conn() as conn:
+                    cur = conn.cursor()
+                    cur.execute(_q("SELECT name,jd_text,rubric_json FROM roles WHERE id=?"), (role_id,))
+                    rr = cur.fetchone()
+                    if rr:
+                        rr = dict(rr)
+                        role_name = role_name or rr.get('name')
+                        if not role_rubric:
+                            try:
+                                role_rubric = json.loads(rr.get('rubric_json') or '{}') or None
+                            except Exception:
+                                role_rubric = None
+                        if rr.get('jd_text'):
+                            jd = rr.get('jd_text')
         except HTTPException:
             raise
         except Exception as e:
             logger.warning(f"Invite lookup failed: {e}")
+
+    # Company-configured screening: do not rely on candidate-provided JD.
+    if role_rubric:
+        try:
+            from interview.rubric_config import rubric_for_prompt
+            jd = rubric_for_prompt(role_rubric)
+        except Exception:
+            pass
+    else:
+        try:
+            from interview.rubric_config import load_rubric, rubric_for_prompt
+            jd = rubric_for_prompt(load_rubric())
+        except Exception:
+            jd = jd or "General screening interview for the configured role."
 
     import hashlib, time
     cache_key = hashlib.sha256(f"{resume}\n---\n{jd}".encode()).hexdigest()
@@ -321,7 +360,7 @@ async def create_interview(
                 state = deepcopy(cached2[1])
             else:
                 try:
-                    state = await controller.create_interview(resume=resume, job_description=jd)
+                    state = await controller.create_interview(resume=resume, job_description=jd, rubric=role_rubric)
                 except Exception as e:
                     logger.exception(f"Question generation failed: {e}")
                     raise HTTPException(502, f"Could not generate screening questions. Check model/API key configuration. ({str(e)[:180]})")
@@ -340,6 +379,8 @@ async def create_interview(
     state.created_at = time.time()
     state.updated_at = time.time()
     state.invite_id = invite_id
+    state.role_id = role_id
+    state.role_name = role_name
     state.candidate_name = (candidate_name or "").strip() or None
     state.candidate_email = (candidate_email or "").strip() or None
     sessions[session_id] = state
@@ -674,6 +715,13 @@ app.include_router(admin_router)
 
 # ---------- Static client ----------
 if CLIENT_DIR.exists():
+    @app.get("/admin", include_in_schema=False)
+    async def serve_admin():
+        p = CLIENT_DIR / "admin.html"
+        if p.exists():
+            return FileResponse(str(p))
+        return JSONResponse({"detail":"Not found"}, status_code=404)
+
     @app.get("/", include_in_schema=False)
     async def serve_index():
         return FileResponse(str(CLIENT_DIR / "index.html"))

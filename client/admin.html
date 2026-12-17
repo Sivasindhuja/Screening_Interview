@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Screening Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/config.js"></script>
+</head>
+<body class="bg-zinc-50 text-zinc-900 min-h-screen">
+  <div class="max-w-6xl mx-auto p-4 sm:p-6">
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-2xl font-bold">Screening Admin</h1>
+        <p class="text-sm text-zinc-500">Create roles, invite candidates, review screening reports.</p>
+      </div>
+      <a href="/" class="text-sm px-3 py-2 rounded-lg border bg-white">Candidate view</a>
+    </div>
+
+    <div id="loginBox" class="bg-white border rounded-2xl p-5 mb-6 max-w-xl">
+      <h2 class="font-semibold mb-3">Login</h2>
+      <input id="email" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" value="admin@demo.local" placeholder="Email">
+      <input id="password" type="password" class="w-full mb-3 rounded-lg border px-3 py-2 text-sm" value="Admin@123" placeholder="Password">
+      <button onclick="login()" class="px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm">Login</button>
+      <p class="text-xs text-zinc-500 mt-2">Demo: admin@demo.local / Admin@123</p>
+      <div id="loginStatus" class="text-xs mt-2 text-zinc-600"></div>
+    </div>
+
+    <div id="app" class="hidden space-y-6">
+      <div class="flex items-center justify-between">
+        <div class="text-sm">Logged in as <span id="me" class="font-medium"></span></div>
+        <button onclick="refreshAll()" class="px-3 py-2 rounded-lg border bg-white text-sm">Refresh</button>
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6">
+        <div class="bg-white border rounded-2xl p-5">
+          <h2 class="font-semibold mb-3">Create role</h2>
+          <input id="roleName" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="Role name (e.g. AI Engineer)">
+          <textarea id="roleJd" rows="4" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="Role description / JD (company-provided)"></textarea>
+          <textarea id="roleRubric" rows="8" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm font-mono text-xs" placeholder='Rubric JSON (optional; blank uses default)'></textarea>
+          <button onclick="createRole()" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm">Save role</button>
+        </div>
+
+        <div class="bg-white border rounded-2xl p-5">
+          <h2 class="font-semibold mb-3">Create invite</h2>
+          <select id="inviteRole" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm"></select>
+          <input id="inviteName" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="Candidate name (optional)">
+          <input id="inviteEmail" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="Candidate email (optional)">
+          <button onclick="createInvite()" class="px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm">Create invite link</button>
+          <div id="inviteOut" class="text-xs mt-3 break-all text-zinc-700"></div>
+        </div>
+      </div>
+
+      <div class="bg-white border rounded-2xl p-5">
+        <h2 class="font-semibold mb-3">Roles</h2>
+        <div id="rolesList" class="space-y-2 text-sm"></div>
+      </div>
+
+      <div class="bg-white border rounded-2xl p-5">
+        <h2 class="font-semibold mb-3">Invites</h2>
+        <div id="invitesList" class="space-y-2 text-sm"></div>
+      </div>
+
+      <div class="bg-white border rounded-2xl p-5">
+        <h2 class="font-semibold mb-3">Sessions / Reports</h2>
+        <div id="sessionsList" class="space-y-2 text-sm"></div>
+        <pre id="reportView" class="mt-4 whitespace-pre-wrap text-xs bg-zinc-50 border rounded-xl p-3 hidden"></pre>
+      </div>
+    </div>
+  </div>
+
+<script>
+const APP_CONFIG = Object.assign({ API_BASE: '', VOICE_BASE: '' }, (window.APP_CONFIG || {}));
+const API = (APP_CONFIG.API_BASE || window.location.origin).replace(/\/$/,'');
+let token = localStorage.getItem('admin_token') || '';
+function hdr(){ return token ? {'Authorization':'Bearer '+token,'Content-Type':'application/json'} : {'Content-Type':'application/json'}; }
+async function login(){
+  const r = await fetch(`${API}/api/auth/login`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({email:email.value, password:password.value})});
+  const d = await r.json();
+  if(!r.ok){ loginStatus.textContent = d.detail || 'Login failed'; return; }
+  token = d.access_token; localStorage.setItem('admin_token', token);
+  loginStatus.textContent = 'Logged in.';
+  app.classList.remove('hidden'); loginBox.classList.add('hidden');
+  me.textContent = `${d.user.email} (${d.user.role})`;
+  await refreshAll();
+}
+async function refreshAll(){ await Promise.all([loadRoles(), loadInvites(), loadSessions()]); }
+async function loadRoles(){
+  const r = await fetch(`${API}/api/admin/roles`, {headers:hdr()}); if(!r.ok) return;
+  const d = await r.json(); const roles = d.roles||[];
+  rolesList.innerHTML = roles.map(x=>`<div class="p-3 border rounded-lg"><div class="font-medium">${x.name}</div><div class="text-xs text-zinc-500">${x.id}</div></div>`).join('') || '<div class="text-zinc-500 text-sm">No roles yet (default rubric.json will be used).</div>';
+  inviteRole.innerHTML = `<option value="">Default role (rubric.json)</option>` + roles.map(x=>`<option value="${x.id}">${x.name}</option>`).join('');
+}
+async function createRole(){
+  let rubric = {};
+  try{ rubric = roleRubric.value.trim() ? JSON.parse(roleRubric.value) : {}; }catch(e){ alert('Invalid rubric JSON'); return; }
+  if(Object.keys(rubric).length===0){
+    rubric = {role_name: roleName.value || 'Screening', interview:{duration_minutes:10,question_count:6,target_answer_seconds:90,max_followups_per_question:1,offer_retry_on_incomplete:true}, focus_areas:[{name:'Fundamentals',weight:40,description:'Core role fundamentals.'},{name:'Project experience',weight:30,description:'Explain real work clearly.'},{name:'Communication',weight:30,description:'Clear structured answers.'}], instructions_for_agent:['Ask basic screening questions.','Offer one retry if answer is incomplete.'], scoring:{scale_max:100,recommendation_bands:{strong_pass:75,pass:55,borderline:40}}};
+  }
+  const r = await fetch(`${API}/api/admin/roles`, {method:'POST', headers:hdr(), body: JSON.stringify({name: roleName.value, jd_text: roleJd.value, rubric})});
+  const d = await r.json(); if(!r.ok){ alert(d.detail||'Failed'); return; }
+  roleName.value=''; roleJd.value=''; roleRubric.value=''; await loadRoles();
+}
+async function createInvite(){
+  const r = await fetch(`${API}/api/admin/invites`, {method:'POST', headers:hdr(), body: JSON.stringify({role_id: inviteRole.value || null, candidate_name: inviteName.value, email: inviteEmail.value, expires_in_hours:72})});
+  const d = await r.json(); if(!r.ok){ alert(d.detail||'Failed'); return; }
+  const link = `${location.origin}/?invite=${encodeURIComponent(d.invite.token)}`;
+  inviteOut.innerHTML = `Invite link: <a class="text-indigo-600 underline" href="${link}" target="_blank">${link}</a>`;
+  await loadInvites();
+}
+async function loadInvites(){
+  const r = await fetch(`${API}/api/admin/invites`, {headers:hdr()}); if(!r.ok) return;
+  const d = await r.json();
+  invitesList.innerHTML = (d.invites||[]).map(i=>`<div class="p-3 border rounded-lg"><div class="font-medium">${i.candidate_name||'Candidate'} <span class="text-zinc-400 font-normal">${i.email||''}</span></div><div class="text-xs text-zinc-500">Role: ${i.role_name||'Default'} | ${i.used_at?'Used':'Active'} ${i.revoked_at?'| Revoked':''}</div><div class="text-xs break-all mt-1"><a class="text-indigo-600 underline" target="_blank" href="${location.origin}/?invite=${i.token}">${location.origin}/?invite=${i.token}</a></div></div>`).join('') || '<div class="text-zinc-500 text-sm">No invites yet.</div>';
+}
+async function loadSessions(){
+  const r = await fetch(`${API}/api/admin/sessions`, {headers:hdr()}); if(!r.ok) return;
+  const d = await r.json();
+  sessionsList.innerHTML = (d.sessions||[]).map(s=>`<div class="p-3 border rounded-lg flex items-center justify-between gap-3"><div><div class="font-medium">${s.candidate_name||'Candidate'} <span class="text-zinc-400 font-normal">${s.candidate_email||''}</span></div><div class="text-xs text-zinc-500">${s.session_id} | status: ${s.status||'n/a'} | score: ${s.final_score??'n/a'} (${s.answered||0}/${s.total||0})</div></div><button class="px-3 py-1.5 rounded border text-xs" onclick="viewReport('${s.session_id}')">View report</button></div>`).join('') || '<div class="text-zinc-500 text-sm">No sessions yet.</div>';
+}
+async function viewReport(id){
+  const r = await fetch(`${API}/api/admin/sessions/${id}/report`, {headers:hdr()});
+  const d = await r.json();
+  reportView.classList.remove('hidden');
+  reportView.textContent = JSON.stringify(d, null, 2);
+}
+if(token){ loginBox.classList.add('hidden'); app.classList.remove('hidden'); refreshAll(); }
+</script>
+</body>
+</html>

@@ -121,6 +121,8 @@ def _serialize(state: InterviewState) -> dict[str, Any]:
         "updated_at": getattr(state, "updated_at", None),
         "events": getattr(state, "events", []),
         "invite_id": getattr(state, "invite_id", None),
+        "role_id": getattr(state, "role_id", None),
+        "role_name": getattr(state, "role_name", None),
         "candidate_name": getattr(state, "candidate_name", None),
         "candidate_email": getattr(state, "candidate_email", None),
     }
@@ -143,6 +145,8 @@ def _deserialize(data: dict) -> InterviewState:
     state.updated_at = data.get("updated_at")
     state.events = data.get("events", []) or []
     state.invite_id = data.get("invite_id")
+    state.role_id = data.get("role_id")
+    state.role_name = data.get("role_name")
     state.candidate_name = data.get("candidate_name")
     state.candidate_email = data.get("candidate_email")
     return state

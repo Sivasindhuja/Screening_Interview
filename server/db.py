@@ -55,11 +55,24 @@ def init_db() -> None:
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS roles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                jd_text TEXT,
+                rubric_json TEXT NOT NULL,
+                created_by TEXT,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS invites (
                 id TEXT PRIMARY KEY,
                 token TEXT UNIQUE NOT NULL,
                 email TEXT,
                 candidate_name TEXT,
+                role_id TEXT,
                 role_name TEXT,
                 rubric_json TEXT,
                 created_by TEXT,
@@ -108,6 +121,9 @@ def init_db() -> None:
             "ALTER TABLE sessions ADD COLUMN candidate_email TEXT",
             "ALTER TABLE sessions ADD COLUMN candidate_name TEXT",
             "ALTER TABLE sessions ADD COLUMN created_by TEXT",
+            "ALTER TABLE sessions ADD COLUMN role_id TEXT",
+            "ALTER TABLE sessions ADD COLUMN role_name TEXT",
+            "ALTER TABLE invites ADD COLUMN role_id TEXT",
         ]:
             try:
                 cur.execute(col_sql)

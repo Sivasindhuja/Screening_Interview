@@ -89,9 +89,10 @@ async def _generate_once(prompt: str, model: str, timeout: int = 45) -> str:
 async def generate_questions(
     resume: str,
     job_description: str,
+    rubric: dict | None = None,
 ):
     logger.info("Starting question generation")
-    rubric = load_rubric()
+    rubric = rubric or load_rubric()
     interview_cfg = rubric.get("interview") or {}
     question_count = int(interview_cfg.get("question_count", 6))
     prompt = QUESTION_GENERATION_PROMPT.format(

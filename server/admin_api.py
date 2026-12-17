@@ -31,7 +31,7 @@ class LoginRequest(BaseModel):
 class CreateInviteRequest(BaseModel):
     email: str | None = None
     candidate_name: str | None = None
-    role_name: str | None = None
+    role_id: str | None = None
     expires_in_hours: int = 72
 
 
@@ -39,6 +39,12 @@ class RegisterRequest(BaseModel):
     name: str = ""
     email: str
     password: str
+
+
+class RoleRequest(BaseModel):
+    name: str
+    jd_text: str = ""
+    rubric: dict
 
 
 @router.post("/auth/login")
@@ -60,7 +66,6 @@ async def login(payload: LoginRequest, request: Request):
 
 @router.post("/auth/register")
 async def register(payload: RegisterRequest, request: Request):
-    # Demo-safe: allow candidate self-register; admins are seeded/managed.
     email = (payload.email or "").strip().lower()
     password = payload.password or ""
     if len(password) < 8:
@@ -91,7 +96,6 @@ async def me(request: Request):
 
 @router.get("/admin/demo-accounts")
 async def demo_accounts():
-    # Safe demo helper (no passwords exposed except documented defaults)
     return {
         "accounts": [
             {"email": "admin@demo.local", "password": "Admin@123", "role": "admin"},
@@ -100,23 +104,102 @@ async def demo_accounts():
     }
 
 
-@router.post("/admin/invites")
-async def create_invite(payload: CreateInviteRequest, request: Request):
+# ---------- Roles ----------
+@router.post("/admin/roles")
+async def create_role(payload: RoleRequest, request: Request):
     admin = require_admin(request)
-    token = secrets.token_urlsafe(24)
-    invite_id = str(uuid.uuid4())
-    expires_at = now() + max(1, payload.expires_in_hours) * 3600
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(400, "Role name is required")
+    rubric = payload.rubric or {}
+    if not isinstance(rubric, dict):
+        raise HTTPException(400, "Rubric must be a JSON object")
+    rid = str(uuid.uuid4())
+    ts = now()
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            _q("INSERT INTO invites(id,token,email,candidate_name,role_name,rubric_json,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)"),
+            _q("INSERT INTO roles(id,name,jd_text,rubric_json,created_by,created_at,updated_at,is_active) VALUES(?,?,?,?,?,?,?,1)"),
+            (rid, name, (payload.jd_text or "").strip(), json.dumps(rubric, ensure_ascii=False), admin["id"], ts, ts),
+        )
+    log_audit(admin["id"], "create_role", "role", rid, {"name": name})
+    return {"role": {"id": rid, "name": name}}
+
+
+@router.get("/admin/roles")
+async def list_roles(request: Request):
+    admin = require_admin(request)
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(_q("SELECT id,name,jd_text,rubric_json,created_at,updated_at,is_active FROM roles ORDER BY updated_at DESC LIMIT 200"))
+        rows = cur.fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["rubric"] = json.loads(d.pop("rubric_json") or "{}")
+        except Exception:
+            d["rubric"] = {}
+        out.append(d)
+    return {"roles": out}
+
+
+@router.put("/admin/roles/{role_id}")
+async def update_role(role_id: str, payload: RoleRequest, request: Request):
+    admin = require_admin(request)
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(_q("SELECT id FROM roles WHERE id=?"), (role_id,))
+        if not cur.fetchone():
+            raise HTTPException(404, "Role not found")
+        cur.execute(
+            _q("UPDATE roles SET name=?, jd_text=?, rubric_json=?, updated_at=? WHERE id=?"),
+            (payload.name.strip(), (payload.jd_text or "").strip(), json.dumps(payload.rubric or {}, ensure_ascii=False), now(), role_id),
+        )
+    log_audit(admin["id"], "update_role", "role", role_id, {"name": payload.name})
+    return {"ok": True}
+
+
+# ---------- Invites ----------
+def _get_role(role_id: str | None):
+    if not role_id:
+        return None
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(_q("SELECT id,name,jd_text,rubric_json,is_active FROM roles WHERE id=?"), (role_id,))
+        row = cur.fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["rubric"] = json.loads(d.get("rubric_json") or "{}")
+    except Exception:
+        d["rubric"] = {}
+    return d
+
+
+@router.post("/admin/invites")
+async def create_invite(payload: CreateInviteRequest, request: Request):
+    admin = require_admin(request)
+    role = _get_role(payload.role_id)
+    if payload.role_id and not role:
+        raise HTTPException(404, "Role not found")
+    token = secrets.token_urlsafe(24)
+    invite_id = str(uuid.uuid4())
+    expires_at = now() + max(1, payload.expires_in_hours) * 3600
+    role_name = (role.get("name") if role else None) or "Screening Interview"
+    rubric_json = json.dumps(role.get("rubric") if role else {}, ensure_ascii=False)
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            _q("INSERT INTO invites(id,token,email,candidate_name,role_id,role_name,rubric_json,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)"),
             (invite_id, token, (payload.email or "").strip().lower() or None, (payload.candidate_name or "").strip() or None,
-             (payload.role_name or "").strip() or None, None, admin["id"], now(), expires_at),
+             payload.role_id, role_name, rubric_json, admin["id"], now(), expires_at),
         )
     base = os.getenv("PUBLIC_APP_URL", "").rstrip("/")
     link = f"{base}/?invite={token}" if base else f"/?invite={token}"
-    log_audit(admin["id"], "create_invite", "invite", invite_id, {"email": payload.email})
-    return {"invite": {"id": invite_id, "token": token, "link": link, "expires_at": expires_at, "email": payload.email, "candidate_name": payload.candidate_name}}
+    log_audit(admin["id"], "create_invite", "invite", invite_id, {"email": payload.email, "role_id": payload.role_id})
+    return {"invite": {"id": invite_id, "token": token, "link": link, "expires_at": expires_at, "email": payload.email, "candidate_name": payload.candidate_name, "role_name": role_name}}
 
 
 @router.get("/admin/invites")
@@ -124,7 +207,7 @@ async def list_invites(request: Request):
     admin = require_admin(request)
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(_q("SELECT id,token,email,candidate_name,role_name,created_at,expires_at,used_at,revoked_at,session_id FROM invites ORDER BY created_at DESC LIMIT 200"))
+        cur.execute(_q("SELECT id,token,email,candidate_name,role_id,role_name,created_at,expires_at,used_at,revoked_at,session_id FROM invites ORDER BY created_at DESC LIMIT 200"))
         rows = cur.fetchall()
     invites = []
     for r in rows:
@@ -149,7 +232,7 @@ async def revoke_invite(invite_id: str, request: Request):
 async def get_invite(token: str):
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(_q("SELECT id,email,candidate_name,role_name,created_at,expires_at,used_at,revoked_at FROM invites WHERE token=?"), (token,))
+        cur.execute(_q("SELECT id,email,candidate_name,role_id,role_name,created_at,expires_at,used_at,revoked_at FROM invites WHERE token=?"), (token,))
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "Invite not found")
@@ -158,7 +241,8 @@ async def get_invite(token: str):
         raise HTTPException(410, "Invite revoked")
     if inv.get("expires_at") and float(inv["expires_at"]) < now():
         raise HTTPException(410, "Invite expired")
-    return {"invite": {"email": inv.get("email"), "candidate_name": inv.get("candidate_name"), "role_name": inv.get("role_name"), "used_at": inv.get("used_at")}}
+    role = _get_role(inv.get("role_id"))
+    return {"invite": {"email": inv.get("email"), "candidate_name": inv.get("candidate_name"), "role_name": inv.get("role_name") or (role or {}).get("name"), "used_at": inv.get("used_at"), "role_id": inv.get("role_id")}}
 
 
 @router.get("/admin/sessions")
@@ -183,3 +267,17 @@ async def list_sessions(request: Request):
             pass
         sessions.append(d)
     return {"sessions": sessions}
+
+
+@router.get("/admin/sessions/{session_id}/report")
+async def admin_get_report(session_id: str, request: Request):
+    admin = require_admin(request)
+    from session_store import load_session
+    s = load_session(session_id)
+    if not s:
+        raise HTTPException(404, "Session not found")
+    try:
+        from app import _report_payload
+        return _report_payload(session_id, s)
+    except Exception:
+        return {"session_id": session_id, "status": getattr(s, "report_status", "idle"), "final_score": getattr(s, "final_score", None)}

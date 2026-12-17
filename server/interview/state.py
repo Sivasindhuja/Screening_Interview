@@ -26,6 +26,8 @@ class InterviewState:
     updated_at: float | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     invite_id: str | None = None
+    role_id: str | None = None
+    role_name: str | None = None
     candidate_name: str | None = None
     candidate_email: str | None = None
 
