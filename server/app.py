@@ -274,6 +274,14 @@ async def create_interview(
     if str(consent).lower() not in {"1","true","yes","on"}:
         raise HTTPException(400, "Consent is required before starting the interview.")
 
+    if len(resume) > 15000:
+        raise HTTPException(400, "Resume too long (max 15000 characters)")
+    if len(jd) > 15000:
+        raise HTTPException(400, "Job description too long (max 15000 characters)")
+    if candidate_name and len(candidate_name) > 120:
+        raise HTTPException(400, "Candidate name too long (max 120 characters)")
+    if candidate_email and len(candidate_email) > 200:
+        raise HTTPException(400, "Candidate email too long (max 200 characters)")
     resume = resume[:15000]
     jd = jd[:15000]
     _rate_limit(request, "create_interview", limit=15, window_s=300)
@@ -345,6 +353,7 @@ async def create_interview(
             jd = jd or "General screening interview for the configured role."
 
     import hashlib, time
+    pre_session_id = str(uuid.uuid4())
     cache_key = hashlib.sha256(f"{resume}\n---\n{jd}".encode()).hexdigest()
     now = time.time()
     cached = _generation_cache.get(cache_key)
@@ -360,7 +369,7 @@ async def create_interview(
                 state = deepcopy(cached2[1])
             else:
                 try:
-                    state = await controller.create_interview(resume=resume, job_description=jd, rubric=role_rubric)
+                    state = await controller.create_interview(resume=resume, job_description=jd, rubric=role_rubric, session_id=pre_session_id)
                 except Exception as e:
                     logger.exception(f"Question generation failed: {e}")
                     raise HTTPException(502, f"Could not generate screening questions. Check model/API key configuration. ({str(e)[:180]})")
@@ -373,7 +382,7 @@ async def create_interview(
                         _generation_cache.pop(k, None)
                         _generation_locks.pop(k, None)
 
-    session_id = str(uuid.uuid4())
+    session_id = pre_session_id
     import secrets
     state.access_token = secrets.token_urlsafe(24)
     state.created_at = time.time()
@@ -494,9 +503,14 @@ async def _run_report(session_id: str, state: InterviewState) -> dict:
     state.report_error = None
     save_session(session_id, state)
     try:
-        report = await controller.evaluate_interview(state)
+        report = await controller.evaluate_interview(state, session_id=session_id)
         state.report_status = "ready"
         save_session(session_id, state)
+        try:
+            from observability import record_turn_event
+            record_turn_event(session_id=session_id, event_type='report_ready', text=f"score={state.final_score}", meta={'final_score': state.final_score})
+        except Exception:
+            pass
         payload = _report_payload(session_id, state)
         payload["status"] = "ready"
         payload["final_score"] = report["final_score"]
@@ -591,9 +605,21 @@ async def get_transcript(session_id: str, format: str = "md", token: str | None 
         raise HTTPException(404, "Session not found")
     _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
     md = _transcript_markdown(session_id, state)
+    events = []
+    try:
+        from observability import list_turn_events
+        events = list_turn_events(session_id)
+    except Exception:
+        pass
     if format == "json":
-        return {"session_id": session_id, "markdown": md, "report": _report_payload(session_id, state)}
+        return {"session_id": session_id, "markdown": md, "report": _report_payload(session_id, state), "turn_events": events}
     from fastapi.responses import PlainTextResponse
+    if events:
+        md += "\n\n## Turn Events (timestamped)\n"
+        for ev in events:
+            ts = ev.get('created_at')
+            textv = (ev.get('text') or '').replace('\n', ' ')[:200]
+            md += f"- [{ts}] {ev.get('event_type')}: {textv}\n"
     return PlainTextResponse(md, media_type="text/markdown; charset=utf-8")
 
 

@@ -45,3 +45,36 @@
 - Transcript is based on stored Q/A/evaluations, not raw timestamped STT turn log.
 - Red-team automation is smoke-level, not a full payload/fuzz suite.
 - Render free SQLite is ephemeral across redeploys (zero-cost tradeoff).
+
+## Follow-up pass (remaining work completed)
+
+### Additional instrumentation
+- Added turn-event instrumentation in `interview_processor.py`: `stt_final` (text + VAD->STT latency), `vad_user_stopped`, `tts_playback_started`, `tts_playback_stopped` (TTS duration), `turn_decision`, `answer_submitted`, `interview_completed`.
+- Added latency traces to observability store: `stt_final` (vad_stop_to_stt_final ms, Deepgram model label) and `tts_playback` (duration ms, chars).
+- Report generation records `report_ready` turn event.
+- Session creation now passes session_id into question generation so traces can be associated.
+
+### Transcript
+- Transcript JSON now includes `turn_events` (timestamped).
+- Transcript markdown includes a timestamped turn-events section.
+- Admin report view loads and displays turn events.
+
+### Deeper red-team/fuzz matrix
+- Added `server/tests/test_redteam_api.py` (pytest, no real LLM) and `server/redteam_matrix.py` (runnable matrix).
+- Matrix covers: admin auth, wrong password, SQLi-style login, bad/missing admin token, observability auth, role/invite flow, bogus invite, consent required, empty/oversized resume, oversized name/email, session token missing/wrong enforcement, prompt-injection/xss/SQLi payloads stored as plain data (no crash/state break), transcript JSON/turn-events.
+- Result: **23/23 PASS** (`python server/redteam_matrix.py`).
+
+### Targeted fix found by matrix
+- **Issue:** candidate name/email length was not validated.
+- **Fix:** reject `candidate_name > 120` chars and `candidate_email > 200` chars.
+
+### Full test status
+- `pytest -q`: **27 passed, 19 skipped, 23 warnings**.
+- `python server/redteam_matrix.py`: **23/23 passed**.
+- Mock E2E smoke (admin role/invite/create/answer/report/transcript/observability/security): **PASS**.
+
+### Remaining limitations (explicit)
+- STT/TTS latency is measured at pipeline-frame level (VAD-stop->STT-final, TTS playback duration). It does not include external network audio capture latency or Deepgram internal first-byte unless exposed by frames.
+- Turn-event instrumentation covers key interview events; full per-audio-frame telemetry would require deeper Pipecat hooks.
+- Red-team suite is an automated smoke/matrix, not a full fuzzing/LLM-jailbreak scoring harness.
+- Render free SQLite is ephemeral across redeploys (zero-cost tradeoff).

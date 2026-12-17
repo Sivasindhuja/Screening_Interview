@@ -40,6 +40,7 @@ from interview.turn_router import (
 )
 from interview.speaker import compose_followup
 from session_store import save_session, acquire_report_lock, release_report_lock
+from observability import record_turn_event, record_trace
 
 try:
     from text_normaliser import normalize_for_tts  # type: ignore
@@ -283,6 +284,10 @@ class InterviewProcessor(FrameProcessor):
         logger.info(
             f"Turn decision={action} reason={reason} tool={decision.get('tool')} barge_in={self._barge_in_this_turn}"
         )
+        try:
+            record_turn_event(session_id=self.session_id, question_id=(self.state.get_current_question() or {}).get('id'), event_type='turn_decision', text=(utterance or '')[:2000], meta={'action': action, 'reason': reason, 'tool': decision.get('tool'), 'barge_in': self._barge_in_this_turn, 'interrupted': interrupted, 'playback_pct': playback_pct})
+        except Exception:
+            pass
 
         if action == "advance":
             combined = self._merge_text(self._partial_answer, utterance)
@@ -344,6 +349,10 @@ class InterviewProcessor(FrameProcessor):
     async def _advance_with_answer(self, answer: str, preface: str | None = None):
         q_idx = self.state.current_question_index + 1
         logger.info(f"ADVANCE Q{q_idx}: '{answer[:120]}...' ({len(answer)} chars)")
+        try:
+            record_turn_event(session_id=self.session_id, question_id=(self.state.get_current_question() or {}).get('id') if self.state.get_current_question() else None, event_type='answer_submitted', text=answer[:4000], meta={'q_index': q_idx, 'chars': len(answer)})
+        except Exception:
+            pass
         try:
             next_question = await self.controller.submit_answer(state=self.state, answer=answer)
             if self._time_up() and next_question is not None:
@@ -408,6 +417,10 @@ class InterviewProcessor(FrameProcessor):
         if progress_question is not None:
             await self._push_ui_progress(progress_question)
         logger.info(f"{self._turn_state} -> TTSSpeakFrame ({len(spoken)} chars)")
+        try:
+            record_turn_event(session_id=self.session_id, question_id=(progress_question or {}).get('id') if isinstance(progress_question, dict) else None, event_type='tts_start', text=spoken[:2000], meta={'state': self._turn_state, 'chars': len(spoken)})
+        except Exception:
+            pass
         await self.push_frame(TTSSpeakFrame(text=spoken), FrameDirection.DOWNSTREAM)
 
     async def _push_result(self, next_question, preface: str | None = None):
@@ -421,6 +434,10 @@ class InterviewProcessor(FrameProcessor):
         if next_question is None:
             self.interview_finished = True
             self._turn_state = SPEAKING
+            try:
+                record_turn_event(session_id=self.session_id, event_type='interview_completed', text='Interview completed', meta={'answered': len(self.state.answers), 'total': len(self.state.questions)})
+            except Exception:
+                pass
             closing = "Thank you. That concludes the interview."
             if lead:
                 await self._speak(lead, progress_question=None)
@@ -489,6 +506,10 @@ class InterviewProcessor(FrameProcessor):
             self._turn_state = SPEAKING
         self._tts_started_at = time.monotonic()
         logger.info("SPEAKING started (TTSStartedFrame)")
+        try:
+            record_turn_event(session_id=self.session_id, question_id=(self.state.get_current_question() or {}).get('id') if self.state.get_current_question() else None, event_type='tts_playback_started', text='', meta={'state': self._turn_state})
+        except Exception:
+            pass
 
     async def _on_tts_stopped(self):
         if self._interrupted:
@@ -511,6 +532,16 @@ class InterviewProcessor(FrameProcessor):
                 self._is_speaking = False
                 self._turn_state = LISTENING
                 self._barge_in_this_turn = False
+                tts_ms = None
+                try:
+                    started = getattr(self, '_tts_started_at', None)
+                    if started:
+                        tts_ms = (time.monotonic() - started) * 1000
+                    record_turn_event(session_id=self.session_id, question_id=(self.state.get_current_question() or {}).get('id') if self.state.get_current_question() else None, event_type='tts_playback_stopped', text='', meta={'tts_duration_ms': tts_ms, 'state_after': 'LISTENING'})
+                    if tts_ms is not None:
+                        record_trace(session_id=self.session_id, component='tts_playback', model='deepgram-tts', status='ok', total_ms=tts_ms, prompt_preview=(self._tts_text or '')[:1000], output_preview='(audio)', meta={'chars': len(self._tts_text or '')})
+                except Exception:
+                    pass
                 logger.info("TTSStoppedFrame + 200ms guard -> LISTENING")
                 if not self.interview_finished:
                     self._arm_silence()
@@ -561,6 +592,11 @@ class InterviewProcessor(FrameProcessor):
             return
 
         if isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._vad_stopped_at = time.monotonic()
+            try:
+                record_turn_event(session_id=self.session_id, question_id=(self.state.get_current_question() or {}).get('id') if self.state.get_current_question() else None, event_type='vad_user_stopped', text='', meta={'buffer_len': len(self._buffer)})
+            except Exception:
+                pass
             if self._buffer.strip() and self._turn_state == LISTENING and not self._processing:
                 if self._debounce_task and not self._debounce_task.done():
                     self._debounce_task.cancel()
@@ -609,7 +645,20 @@ class InterviewProcessor(FrameProcessor):
                 return
             self._cancel_silence()
 
+            stt_ms = None
+            try:
+                vad_at = getattr(self, '_vad_stopped_at', None)
+                if vad_at:
+                    stt_ms = (time.monotonic() - vad_at) * 1000
+            except Exception:
+                pass
             logger.info(f"STT transcript received: '{answer[:80]}' (buffer len before={len(self._buffer)})")
+            try:
+                record_turn_event(session_id=self.session_id, question_id=(self.state.get_current_question() or {}).get('id') if self.state.get_current_question() else None, event_type='stt_final', text=answer[:4000], meta={'stt_latency_ms': stt_ms, 'buffer_len_before': len(self._buffer)})
+                if stt_ms is not None:
+                    record_trace(session_id=self.session_id, component='stt_final', model='deepgram-nova-2', status='ok', ttft_ms=stt_ms, total_ms=stt_ms, prompt_preview='(audio)', output_preview=answer[:1500], meta={'source':'vad_stop_to_stt_final'})
+            except Exception:
+                pass
             if self._buffer:
                 self._buffer += " " + answer
             else:

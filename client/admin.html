@@ -155,11 +155,26 @@ function renderReport(d){
 }
 
 async function viewReport(id){
-  const r = await fetch(`${API}/api/admin/sessions/${id}/report`, {headers:hdr()});
+  const [r, tr] = await Promise.all([
+    fetch(`${API}/api/admin/sessions/${id}/report`, {headers:hdr()}),
+    fetch(`${API}/api/admin/sessions/${id}/report`, {headers:hdr()}) // placeholder
+  ]);
   const d = await r.json();
+  // fetch transcript events via observability endpoint if available
+  let transcriptHtml = '';
+  try{
+    const te = await fetch(`${API}/api/admin/observability/turn-events?session_id=${encodeURIComponent(id)}`, {headers:hdr()});
+    if(te.ok){
+      const ted = await te.json();
+      const evs = ted.events || [];
+      if(evs.length){
+        transcriptHtml = `<div class="bg-white border rounded-xl p-4"><div class="font-semibold mb-2">Turn events (timestamped)</div><div class="space-y-2 text-xs">${evs.map(ev=>`<div class="border rounded p-2"><div class="text-zinc-500">${new Date((ev.created_at||0)*1000).toLocaleString()} • ${esc(ev.event_type||'')}</div><div class="mt-1 whitespace-pre-wrap">${esc(ev.text||'')}</div></div>`).join('')}</div></div>`;
+      }
+    }
+  }catch(e){}
   reportView.classList.remove('hidden');
   reportView.className = "mt-4 text-sm bg-zinc-50 border rounded-xl p-4";
-  reportView.innerHTML = renderReport(d);
+  reportView.innerHTML = renderReport(d) + (transcriptHtml ? `<div class="mt-4">${transcriptHtml}</div>` : '');
 }
 if(token){ loginBox.classList.add('hidden'); app.classList.remove('hidden'); refreshAll(); }
 </script>
