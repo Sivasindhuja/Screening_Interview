@@ -17,12 +17,14 @@ class InterviewController:
         resume: str,
         job_description: str,
         rubric: dict | None = None,
+        session_id: str | None = None,
     ) -> InterviewState:
 
         questions = await generate_questions(
             resume=resume,
             job_description=job_description,
             rubric=rubric,
+            session_id=session_id,
         )
 
         return InterviewState(
@@ -64,7 +66,7 @@ class InterviewController:
             return None
         return state.get_current_question()
 
-    async def evaluate_interview(self, state: InterviewState, concurrency: int = 3) -> dict:
+    async def evaluate_interview(self, state: InterviewState, concurrency: int = 3, session_id: str | None = None) -> dict:
         """POST-INTERVIEW batch evaluation. Runs after is_complete."""
         if not state.answers:
             state.report_status = "ready"
@@ -89,7 +91,7 @@ class InterviewController:
                 if q is None:
                     return {"question_id": raw_qid, "score": 0, "feedback": "Evaluation unavailable.", "strengths": [], "improvements": [], "error": "No matching question"}
                 try:
-                    ev = await evaluate_answer(question=q, answer=ans_entry.get("answer", ""))
+                    ev = await evaluate_answer(question=q, answer=ans_entry.get("answer", ""), session_id=session_id)
                     ev["question_id"] = qid(q["id"])
                     return ev
                 except Exception as e:

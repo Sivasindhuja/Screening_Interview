@@ -722,6 +722,13 @@ if CLIENT_DIR.exists():
             return FileResponse(str(p))
         return JSONResponse({"detail":"Not found"}, status_code=404)
 
+    @app.get("/admin/observability", include_in_schema=False)
+    async def serve_observability():
+        p = CLIENT_DIR / "observability.html"
+        if p.exists():
+            return FileResponse(str(p))
+        return JSONResponse({"detail":"Not found"}, status_code=404)
+
     @app.get("/", include_in_schema=False)
     async def serve_index():
         return FileResponse(str(CLIENT_DIR / "index.html"))

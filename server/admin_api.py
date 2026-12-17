@@ -281,3 +281,24 @@ async def admin_get_report(session_id: str, request: Request):
         return _report_payload(session_id, s)
     except Exception:
         return {"session_id": session_id, "status": getattr(s, "report_status", "idle"), "final_score": getattr(s, "final_score", None)}
+
+@router.get("/admin/observability/summary")
+async def observability_summary(request: Request):
+    admin = require_admin(request)
+    from observability import metrics_summary
+    return metrics_summary()
+
+
+@router.get("/admin/observability/traces")
+async def observability_traces(request: Request, session_id: str | None = None, limit: int = 200):
+    admin = require_admin(request)
+    from observability import list_traces
+    return {"traces": list_traces(limit=min(limit, 500), session_id=session_id)}
+
+
+@router.get("/admin/observability/turn-events")
+async def observability_turn_events(session_id: str, request: Request, limit: int = 500):
+    admin = require_admin(request)
+    from observability import list_turn_events
+    return {"events": list_turn_events(session_id=session_id, limit=min(limit, 1000))}
+

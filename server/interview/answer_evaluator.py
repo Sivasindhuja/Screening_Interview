@@ -49,25 +49,53 @@ def _parse_score(raw, weight: int) -> int:
     return max(0, min(score, weight))
 
 
-async def _evaluate_once(prompt: str, model: str, timeout: int = 45) -> str:
-    """Direct Gemini SDK call (no Pipecat pipeline/signals)."""
+async def _evaluate_once(prompt: str, model: str, timeout: int = 45, session_id: str | None = None) -> str:
+    """Streaming Gemini SDK call with TTFT/latency trace."""
     from google import genai
+    from observability import record_trace
+    import time as _time
 
     client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+    start = _time.perf_counter()
+    ttft_ms = None
+    chunks: list[str] = []
+    usage = {}
 
-    def _call(m):
-        return client.models.generate_content(model=m, contents=prompt)
+    def _stream():
+        nonlocal ttft_ms
+        for chunk in client.models.generate_content_stream(model=model, contents=prompt):
+            if ttft_ms is None:
+                ttft_ms = (_time.perf_counter() - start) * 1000
+            text = getattr(chunk, "text", None)
+            if text:
+                chunks.append(text)
+            um = getattr(chunk, "usage_metadata", None)
+            if um:
+                usage["input_tokens"] = getattr(um, "prompt_token_count", None)
+                usage["output_tokens"] = getattr(um, "candidates_token_count", None)
+        return "".join(chunks)
 
-    response = await asyncio.wait_for(asyncio.to_thread(_call, model), timeout=timeout)
-    text = (getattr(response, "text", None) or "").strip()
-    if not text:
-        raise RuntimeError("Empty LLM response")
-    return text
+    try:
+        text = (await asyncio.wait_for(asyncio.to_thread(_stream), timeout=timeout)).strip()
+        total_ms = (_time.perf_counter() - start) * 1000
+        if not text:
+            raise RuntimeError("Empty LLM response")
+        record_trace(session_id=session_id, component="answer_evaluation", model=model, status="ok", ttft_ms=ttft_ms, total_ms=total_ms,
+                     input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"),
+                     prompt_preview=prompt[:1500], output_preview=text[:1500], meta={"streaming": True})
+        return text
+    except Exception as e:
+        total_ms = (_time.perf_counter() - start) * 1000
+        record_trace(session_id=session_id, component="answer_evaluation", model=model, status="error", ttft_ms=ttft_ms, total_ms=total_ms,
+                     input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"),
+                     prompt_preview=prompt[:1500], output_preview=str(e)[:1500], meta={"streaming": True})
+        raise
 
 
 async def evaluate_answer(
     question: dict,
     answer: str,
+    session_id: str | None = None,
 ) -> dict:
     logger.info("Starting answer evaluation")
     rubric = load_rubric()
@@ -86,7 +114,7 @@ async def evaluate_answer(
     for attempt in range(3):
         try:
             logger.info(f"Evaluate model={model} attempt={attempt + 1} Q{question.get('id')}")
-            raw = await _evaluate_once(prompt, model, timeout=45)
+            raw = await _evaluate_once(prompt, model, timeout=45, session_id=session_id)
             logger.info(f"Raw evaluation response:\n{raw}")
             evaluation = parse_json_response(raw)
             if not isinstance(evaluation, dict):

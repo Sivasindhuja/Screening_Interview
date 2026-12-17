@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Observability Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/config.js"></script>
+</head>
+<body class="bg-zinc-50 text-zinc-900 min-h-screen">
+  <div class="max-w-7xl mx-auto p-4 sm:p-6">
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-2xl font-bold">Observability Dashboard</h1>
+        <p class="text-sm text-zinc-500">LLM traces, latency, token/cost estimates, and turn events.</p>
+      </div>
+      <div class="flex gap-2">
+        <a href="/admin" class="text-sm px-3 py-2 rounded-lg border bg-white">Admin</a>
+        <button onclick="refreshAll()" class="text-sm px-3 py-2 rounded-lg border bg-white">Refresh</button>
+      </div>
+    </div>
+
+    <div id="loginBox" class="bg-white border rounded-2xl p-5 mb-6 max-w-xl">
+      <h2 class="font-semibold mb-3">Admin login</h2>
+      <input id="email" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" value="admin@demo.local">
+      <input id="password" type="password" class="w-full mb-3 rounded-lg border px-3 py-2 text-sm" value="Admin@123">
+      <button onclick="login()" class="px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm">Login</button>
+      <div id="loginStatus" class="text-xs mt-2 text-zinc-600"></div>
+    </div>
+
+    <div id="app" class="hidden space-y-6">
+      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4" id="cards"></div>
+
+      <div class="bg-white border rounded-2xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold">Component metrics</h2>
+        </div>
+        <div class="overflow-auto">
+          <table class="w-full text-sm">
+            <thead><tr class="text-left text-zinc-500 border-b"><th class="py-2">Component</th><th>Count</th><th>OK</th><th>Avg total ms</th><th>Avg TTFT ms</th><th>Cost USD (est)</th></tr></thead>
+            <tbody id="compRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white border rounded-2xl p-5">
+        <div class="flex flex-col sm:flex-row gap-3 sm:items-end sm:justify-between mb-3">
+          <div>
+            <h2 class="font-semibold">Traces</h2>
+            <p class="text-xs text-zinc-500">Each LLM call: model, status, TTFT, total latency, tokens/cost, prompt/output preview.</p>
+          </div>
+          <div class="flex gap-2">
+            <input id="sessionFilter" class="rounded-lg border px-3 py-2 text-sm" placeholder="Filter by session_id (optional)">
+            <button onclick="loadTraces()" class="px-3 py-2 rounded-lg border text-sm">Apply</button>
+          </div>
+        </div>
+        <div class="overflow-auto">
+          <table class="w-full text-xs">
+            <thead><tr class="text-left text-zinc-500 border-b"><th class="py-2">Time</th><th>Session</th><th>Component</th><th>Model</th><th>Status</th><th>TTFT ms</th><th>Total ms</th><th>In tok</th><th>Out tok</th><th>Cost</th><th>Prompt/Output</th></tr></thead>
+            <tbody id="traceRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white border rounded-2xl p-5">
+        <div class="flex gap-2 items-end justify-between mb-3">
+          <div>
+            <h2 class="font-semibold">Turn events (STT/turn flow)</h2>
+            <p class="text-xs text-zinc-500">Per-session event log (answers, decisions, transcript events).</p>
+          </div>
+          <div class="flex gap-2">
+            <input id="eventsSession" class="rounded-lg border px-3 py-2 text-sm" placeholder="session_id">
+            <button onclick="loadEvents()" class="px-3 py-2 rounded-lg border text-sm">Load</button>
+          </div>
+        </div>
+        <pre id="eventsBox" class="text-xs bg-zinc-50 border rounded-xl p-3 overflow-auto max-h-96 whitespace-pre-wrap"></pre>
+      </div>
+    </div>
+  </div>
+
+<script>
+const APP_CONFIG = Object.assign({ API_BASE: '', VOICE_BASE: '' }, (window.APP_CONFIG || {}));
+const API = (APP_CONFIG.API_BASE || window.location.origin).replace(/\/$/,'');
+let token = localStorage.getItem('admin_token') || '';
+function hdr(){ return token ? {'Authorization':'Bearer '+token} : {}; }
+function fmt(n){ return n==null ? '-' : (Math.round(n*100)/100).toString(); }
+function esc(s){ return (s||'').replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+
+async function login(){
+  const r = await fetch(`${API}/api/auth/login`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({email:email.value, password:password.value})});
+  const d = await r.json();
+  if(!r.ok){ loginStatus.textContent = d.detail || 'Login failed'; return; }
+  token = d.access_token; localStorage.setItem('admin_token', token);
+  loginBox.classList.add('hidden'); app.classList.remove('hidden');
+  await refreshAll();
+}
+
+async function refreshAll(){ await Promise.all([loadSummary(), loadTraces()]); }
+
+async function loadSummary(){
+  const r = await fetch(`${API}/api/admin/observability/summary`, {headers:hdr()});
+  if(!r.ok) return;
+  const d = await r.json();
+  const o = d.overall || {};
+  const cards = [
+    ['Total traces', o.n||0],
+    ['Avg total latency (ms)', fmt(o.avg_total_ms)],
+    ['Avg TTFT (ms)', fmt(o.avg_ttft_ms)],
+    ['Total cost USD (est)', (o.total_cost||0).toFixed ? Number(o.total_cost||0).toFixed(6) : '0'],
+  ];
+  document.getElementById('cards').innerHTML = cards.map(([k,v])=>`<div class="bg-white border rounded-2xl p-4"><div class="text-xs text-zinc-500">${k}</div><div class="text-2xl font-bold mt-1">${v}</div></div>`).join('');
+  const rows = (d.by_component||[]).map(c=>`<tr class="border-b align-top"><td class="py-2 font-medium">${esc(c.component)}</td><td>${c.n||0}</td><td>${c.ok_count||0}</td><td>${fmt(c.avg_total_ms)}</td><td>${fmt(c.avg_ttft_ms)}</td><td>${Number(c.total_cost||0).toFixed(6)}</td></tr>`).join('');
+  compRows.innerHTML = rows || '<tr><td class="py-2 text-zinc-500" colspan="6">No traces yet.</td></tr>';
+}
+
+async function loadTraces(){
+  const sid = sessionFilter.value.trim();
+  const url = `${API}/api/admin/observability/traces?limit=200${sid?`&session_id=${encodeURIComponent(sid)}`:''}`;
+  const r = await fetch(url, {headers:hdr()});
+  if(!r.ok) return;
+  const d = await r.json();
+  traceRows.innerHTML = (d.traces||[]).map(t=>`<tr class="border-b align-top">
+    <td class="py-2">${new Date((t.created_at||0)*1000).toLocaleString()}</td>
+    <td class="max-w-[120px] truncate" title="${esc(t.session_id||'')}">${esc((t.session_id||'').slice(0,8))}</td>
+    <td>${esc(t.component||'')}</td>
+    <td>${esc(t.model||'')}</td>
+    <td>${esc(t.status||'')}</td>
+    <td>${fmt(t.ttft_ms)}</td>
+    <td>${fmt(t.total_ms)}</td>
+    <td>${t.input_tokens??'-'}</td>
+    <td>${t.output_tokens??'-'}</td>
+    <td>${t.cost_usd==null?'-':Number(t.cost_usd).toFixed(6)}</td>
+    <td class="max-w-[420px]"><details><summary class="cursor-pointer text-indigo-600">view</summary><div class="mt-2 whitespace-pre-wrap"><b>Prompt:</b>\n${esc(t.prompt_preview||'')}\n\n<b>Output:</b>\n${esc(t.output_preview||'')}\n\n<b>Meta:</b>\n${esc(JSON.stringify(t.meta||{},null,2))}</div></details></td>
+  </tr>`).join('') || '<tr><td class="py-2 text-zinc-500" colspan="11">No traces yet.</td></tr>';
+}
+
+async function loadEvents(){
+  const sid = eventsSession.value.trim();
+  if(!sid){ eventsBox.textContent='Enter session_id'; return; }
+  const r = await fetch(`${API}/api/admin/observability/turn-events?session_id=${encodeURIComponent(sid)}`, {headers:hdr()});
+  if(!r.ok){ eventsBox.textContent='Failed to load'; return; }
+  const d = await r.json();
+  eventsBox.textContent = JSON.stringify(d.events||[], null, 2);
+}
+
+if(token){ loginBox.classList.add('hidden'); app.classList.remove('hidden'); refreshAll(); }
+</script>
+</body>
+</html>

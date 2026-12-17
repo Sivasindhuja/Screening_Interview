@@ -378,6 +378,13 @@ try:
                 return FileResponse(str(p))
             return FileResponse(str(_CLIENT_DIR / "index.html"))
 
+        @_runner_app.get("/admin/observability", include_in_schema=False)
+        async def _serve_observability():
+            p = _CLIENT_DIR / "observability.html"
+            if p.exists():
+                return FileResponse(str(p))
+            return FileResponse(str(_CLIENT_DIR / "index.html"))
+
         @_runner_app.post("/api/extract", include_in_schema=False)
         async def _extract_runner(file: UploadFile = File(...)):
             from pypdf import PdfReader

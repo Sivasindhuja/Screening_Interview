@@ -113,6 +113,35 @@ def init_db() -> None:
                 locked_at REAL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS traces (
+                id TEXT PRIMARY KEY,
+                session_id TEXT,
+                component TEXT,
+                model TEXT,
+                status TEXT,
+                ttft_ms REAL,
+                total_ms REAL,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                cost_usd REAL,
+                prompt_preview TEXT,
+                output_preview TEXT,
+                meta_json TEXT,
+                created_at REAL NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS turn_events (
+                id TEXT PRIMARY KEY,
+                session_id TEXT,
+                question_id TEXT,
+                event_type TEXT,
+                text TEXT,
+                meta_json TEXT,
+                created_at REAL NOT NULL
+            )
+            """,
         ]
         for s in stmts:
             cur.execute(s)

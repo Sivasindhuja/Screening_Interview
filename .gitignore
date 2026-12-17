@@ -32,3 +32,4 @@ server/data/
 *.db
 *.sqlite
 *.sqlite3
+server/latest_interview.json
