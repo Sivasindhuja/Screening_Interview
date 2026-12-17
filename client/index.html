@@ -400,51 +400,6 @@
     <div class="hidden"><span id="overallScore"></span><span id="overallLabel"></span><ul id="strengthsList"></ul><ul id="improvementsList"></ul><div id="evaluationsList"></div><span id="reportQuestionCount"></span><button id="downloadBtn"></button></div>
   </div>
 </section>
-<!-- ADMIN PANEL -->
-<section id="adminPanel" class="hidden fixed inset-0 z-50 bg-black/40 p-4 overflow-auto">
-  <div class="max-w-3xl mx-auto bg-white rounded-2xl border border-zinc-200 shadow-2xl p-5 mt-10">
-    <div class="flex items-center justify-between">
-      <div>
-        <h3 class="text-lg font-bold">Admin / Demo Access</h3>
-        <p class="text-xs text-zinc-500">Login, create invite links, view sessions. Demo accounts available.</p>
-      </div>
-      <button onclick="toggleAdminPanel()" class="px-3 py-1.5 rounded-lg border">Close</button>
-    </div>
-
-    <div id="adminLoginBox" class="mt-4 grid sm:grid-cols-2 gap-3">
-      <div class="p-4 rounded-xl border bg-zinc-50">
-        <div class="text-sm font-semibold mb-2">Login</div>
-        <input id="adminEmail" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="email" value="admin@demo.local">
-        <input id="adminPassword" type="password" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="password" value="Admin@123">
-        <button onclick="adminLogin()" class="px-4 py-2 rounded-lg bg-zinc-900 text-white text-sm">Login</button>
-        <p class="text-[11px] text-zinc-500 mt-2">Demo: admin@demo.local / Admin@123</p>
-      </div>
-      <div class="p-4 rounded-xl border">
-        <div class="text-sm font-semibold mb-2">Invite candidate</div>
-        <input id="inviteName" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="Candidate name (optional)">
-        <input id="inviteEmail" class="w-full mb-2 rounded-lg border px-3 py-2 text-sm" placeholder="Candidate email (optional)">
-        <button onclick="createInvite()" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm">Create invite link</button>
-        <div id="inviteResult" class="text-xs text-zinc-600 mt-2 break-all"></div>
-      </div>
-    </div>
-
-    <div class="mt-4 flex items-center justify-between">
-      <div class="text-sm"><span class="font-medium">Logged in:</span> <span id="adminUserLabel">not logged in</span></div>
-      <button onclick="refreshAdminData()" class="text-xs px-3 py-1.5 rounded-lg border">Refresh</button>
-    </div>
-
-    <div class="mt-4 grid sm:grid-cols-2 gap-4">
-      <div class="p-4 rounded-xl border">
-        <div class="text-sm font-semibold mb-2">Invites</div>
-        <div id="invitesList" class="text-xs text-zinc-600 space-y-2 max-h-64 overflow-auto">No data</div>
-      </div>
-      <div class="p-4 rounded-xl border">
-        <div class="text-sm font-semibold mb-2">Sessions</div>
-        <div id="sessionsList" class="text-xs text-zinc-600 space-y-2 max-h-64 overflow-auto">No data</div>
-      </div>
-    </div>
-  </div>
-</section>
 <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-zinc-900 text-white text-sm px-4 py-2 rounded-full shadow-lg hidden z-50"></div>
 
 <script src="/config.js"></script>
