@@ -1,7 +1,8 @@
 import os
 
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 FALLBACK_MODELS = [
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite-preview",
     "gemini-3-flash-preview",

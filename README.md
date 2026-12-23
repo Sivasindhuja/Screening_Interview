@@ -114,7 +114,7 @@ Create `.env` from `.env.example`:
 ```env
 GOOGLE_API_KEY=...
 DEEPGRAM_API_KEY=...
-GEMINI_MODEL=gemini-2.5-flash-lite
+GEMINI_MODEL=gemini-flash-lite-latest
 JWT_SECRET=change-me
 ```
 
