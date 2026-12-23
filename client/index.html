@@ -248,7 +248,7 @@
     <div class="flex items-center gap-2">
       <span id="meetTimer" class="mono text-xs px-2.5 py-1 rounded-full bg-white text-zinc-900 font-semibold">10:00</span>
       <span id="meetProgress" class="hidden sm:inline text-xs px-2 py-1 rounded-full bg-white/10 border border-white/10">Q 1 / 6</span>
-      <button onclick="endInterview()" class="text-xs px-3 py-1.5 rounded-full bg-white/10 border border-white/20">≡</button>
+      <button onclick="toggleInterviewMenu()" class="text-xs px-3 py-1.5 rounded-full bg-white/10 border border-white/20" title="Menu">≡</button>
     </div>
   </div>
 
@@ -1296,6 +1296,10 @@ async function generateAndShowReport(){
   } finally {
     reportInFlight=false;
   }
+}
+
+function toggleInterviewMenu(){
+  if(confirm('End the interview now and generate the report?')) endInterview();
 }
 
 async function endInterview(){
