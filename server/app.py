@@ -221,13 +221,6 @@ async def get_config():
     }
 
 
-@router.api_route("/api/offer", methods=["GET", "POST", "OPTIONS", "PATCH"])
-async def offer_hint():
-    """Hint when UI hits app server (8000) instead of voice runner (7860)."""
-    return JSONResponse(
-        {"detail": "Voice runner not running on this port. Start `python server/bot.py` (WebRTC on :7860). UI should POST to http://localhost:7860/api/offer"},
-        status_code=503,
-    )
 
 
 @router.post("/api/extract")
