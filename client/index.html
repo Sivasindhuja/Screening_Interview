@@ -664,6 +664,7 @@ $('clearResume').addEventListener('click',()=>{ $('resumeText').value=''; $('res
 $('clearJD').addEventListener('click',()=>{ $('jdText').value=''; $('jdChar').textContent='0'; $('jdFile').value=''; $('jdFileName').textContent='No file chosen'; });
 function bindDrop(dropId,inputId,nameId){
   const drop=$(dropId), input=$(inputId), nameEl=$(nameId);
+  if(!drop || !input || !nameEl) return;
   ['dragenter','dragover'].forEach(ev=> drop.addEventListener(ev,e=>{e.preventDefault(); drop.classList.add('drag-active');}));
   ['dragleave','drop'].forEach(ev=> drop.addEventListener(ev,e=>{e.preventDefault(); drop.classList.remove('drag-active');}));
   drop.addEventListener('drop',e=>{ if(e.dataTransfer.files[0]){ input.files=e.dataTransfer.files; nameEl.textContent=e.dataTransfer.files[0].name; }});
