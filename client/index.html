@@ -287,7 +287,10 @@
       <div class="meet-tile rounded-2xl p-3 sm:p-4 min-h-[120px]">
         <div class="flex items-center justify-between">
           <span class="text-[11px] tracking-widest uppercase font-semibold text-white/50">Current question</span>
-          <span class="text-[11px] px-2 py-1 rounded-full bg-white/10 text-white/70 mono" id="questionBadge">Q 1 / 6</span>
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] px-2 py-1 rounded-full bg-amber-500/20 text-amber-200 mono" id="questionTimer">01:30</span>
+            <span class="text-[11px] px-2 py-1 rounded-full bg-white/10 text-white/70 mono" id="questionBadge">Q 1 / 6</span>
+          </div>
         </div>
         <div id="currentQuestion" class="text-sm leading-relaxed text-white mt-2">Waiting for the first question…</div>
       </div>
@@ -371,6 +374,7 @@
       <button onclick="restartFlow()" class="px-6 py-3 rounded-xl bg-zinc-900 text-white font-semibold hover:bg-zinc-800">Start new screening →</button>
       <button onclick="showHome()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Back to home</button>
       <button id="downloadBtn" onclick="downloadTranscript()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Download transcript</button>
+      <button id="downloadPdfBtn" onclick="downloadPdfReport()" class="px-6 py-3 rounded-xl bg-white border border-zinc-200 font-medium">Download PDF report</button>
     </div>
 
     <div class="mt-8 p-4 rounded-2xl bg-indigo-50 border border-indigo-200">
@@ -411,13 +415,27 @@ let sessionId=null;
 let sessionToken=null;
 let totalQs=6;
 let currentIdx=0;
-let appRuntimeConfig={duration_minutes:10, question_count:6, role_name:'Screening Interview'};
+let appRuntimeConfig={duration_minutes:10, question_count:6, role_name:'Screening Interview', target_answer_seconds:90};
 let resumeCache='', jdCache='';
 let camOn=true;
 let isGenerating=false;
 let progressIv=null;
 let interviewEnded=false;
 let reportInFlight=false;
+let questionStartedAt=null;
+let questionTimerIv=null;
+let questionSeconds=90;
+const SESSION_STORE_KEY='voxal_active_session';
+
+function saveActiveSession(){
+  if(sessionId && sessionToken){
+    localStorage.setItem(SESSION_STORE_KEY, JSON.stringify({sessionId, sessionToken, totalQs, savedAt: Date.now()}));
+  }
+}
+function loadActiveSession(){
+  try{ return JSON.parse(localStorage.getItem(SESSION_STORE_KEY)||'null'); }catch{ return null; }
+}
+function clearActiveSession(){ localStorage.removeItem(SESSION_STORE_KEY); }
 
 function toast(msg, ms=3000){ const t=$('toast'); t.textContent=msg; t.classList.remove('hidden'); setTimeout(()=>t.classList.add('hidden'),ms); }
 
@@ -471,9 +489,11 @@ function showResults(score, evaluations, opts={}){
 function restartFlow(){
   if(pc) try{pc.close()}catch{}
   clearInterval(timerIv);
-  remaining=600; pc=null; pcId=null; sessionId=null; currentIdx=0;
+  stopQuestionTimer();
+  remaining=600; pc=null; pcId=null; sessionId=null; sessionToken=null; currentIdx=0;
   stopProgressSync();
   interviewEnded=false; reportInFlight=false;
+  clearActiveSession();
   showUpload();
   // reset UI
   applyProgress({ current_index:0, total:totalQs, question:'Waiting for the first question…', done:false });
@@ -509,6 +529,7 @@ function applyProgress(p){
   if(p.data && typeof p.data === 'object' && (p.data.question!=null || p.data.current_index!=null)) p=p.data;
   if(typeof p.total === 'number' && p.total>0) totalQs=p.total;
   const done = !!p.done;
+  const prevIdx = currentIdx;
   currentIdx = done ? totalQs : (typeof p.current_index==='number' ? p.current_index : currentIdx);
   buildProgressDots();
   const qEl=$('currentQuestion');
@@ -519,13 +540,17 @@ function applyProgress(p){
     if($('questionBadge')) $('questionBadge').textContent='Done';
     if($('progressBar')) $('progressBar').style.width='100%';
     if($('progressText')) $('progressText').textContent=`Question ${totalQs} of ${totalQs}`;
+    stopQuestionTimer();
+    const qt=$('questionTimer'); if(qt) qt.textContent='Done';
     if(!reportInFlight && !interviewEnded){
       interviewEnded=true;
       stopProgressSync();
       setTimeout(()=> generateAndShowReport(), 400);
     }
   } else if(typeof p.question === 'string' && p.question.trim()){
+    const changed = qEl.textContent !== p.question.trim() || prevIdx !== currentIdx;
     qEl.textContent=p.question.trim();
+    if(changed) resetQuestionTimer();
   }
 }
 
@@ -543,7 +568,9 @@ function startProgressSync(){
     if(!sessionId) return;
     for(const base of interviewApiBases()){
       try{
-        const r=await fetch(`${base}/api/interview/${sessionId}/progress`);
+        const hdr = sessionToken ? {'X-Session-Token': sessionToken} : {};
+        const url = `${base}/api/interview/${sessionId}/progress${sessionToken?`?token=${encodeURIComponent(sessionToken)}`:''}`;
+        const r=await fetch(url, {headers: hdr});
         if(r.ok){ applyProgress(await r.json()); return; }
       }catch{}
     }
@@ -570,7 +597,6 @@ function renderResults(score, evaluations, opts={}){
     const label=$('scoreLabel');
     label.textContent='Interview ended before completion';
     label.className='text-xs mt-2 px-2.5 py-1 rounded-full inline-block bg-amber-100 text-amber-800';
-    // inject incomplete banner if not already
     let banner=document.getElementById('incompleteBanner');
     if(!banner){
       banner=document.createElement('div');
@@ -586,29 +612,49 @@ function renderResults(score, evaluations, opts={}){
     if(score!=null && !isNaN(score)){
       sEl.innerHTML=Math.round(score)+'<span class="text-lg text-zinc-400">/100</span>';
       const label=$('scoreLabel');
-      if(score>=80) label.textContent='Strong — interview ready';
-      else if(score>=60) label.textContent='Good — polish a bit';
-      else label.textContent='Keep practicing';
-      label.className='text-xs mt-2 px-2.5 py-1 rounded-full inline-block '+(score>=80?'bg-emerald-100 text-emerald-800':score>=60?'bg-amber-100 text-amber-800':'bg-red-100 text-red-800');
+      const rec = opts.recommendation;
+      if(rec==='no_hire_integrity') { label.textContent='Integrity flag — human review required'; label.className='text-xs mt-2 px-2.5 py-1 rounded-full inline-block bg-red-100 text-red-800'; }
+      else if(score>=75) { label.textContent=(rec==='strong_pass'?'Strong pass':'Strong — interview ready'); label.className='text-xs mt-2 px-2.5 py-1 rounded-full inline-block bg-emerald-100 text-emerald-800'; }
+      else if(score>=55) { label.textContent='Pass / borderline+'; label.className='text-xs mt-2 px-2.5 py-1 rounded-full inline-block bg-amber-100 text-amber-800'; }
+      else { label.textContent='Below screening bar'; label.className='text-xs mt-2 px-2.5 py-1 rounded-full inline-block bg-red-100 text-red-800'; }
     } else {
       sEl.innerHTML='—<span class="text-lg text-zinc-400">/100</span>';
     }
   }
+  // knockout / quality banner
+  let kb=document.getElementById('knockoutBanner');
+  if(!kb){ kb=document.createElement('div'); kb.id='knockoutBanner'; kb.className='mt-4'; const box=$('evaluationsBox'); box?.parentNode?.insertBefore(kb, box); }
+  const reasons = opts.knockout || [];
+  const q = opts.quality || {};
+  if(reasons.length || q.avg_confidence!=null){
+    kb.innerHTML = `<div class="p-3 rounded-xl border ${reasons.length?'border-amber-200 bg-amber-50':'border-zinc-200 bg-white'} text-sm">
+      <div class="font-medium">${reasons.length?'Knockout / review flags':'Evaluation quality'}</div>
+      ${reasons.length?`<ul class="mt-1 list-disc list-inside text-amber-800">${reasons.map(r=>`<li>[${r.action||'flag'}] ${r.reason||''}</li>`).join('')}</ul>`:'<div class="text-zinc-600 mt-1">No knockout rules triggered.</div>'}
+      <div class="text-xs text-zinc-500 mt-2">Avg confidence: ${q.avg_confidence ?? 'n/a'} • Insufficient-evidence answers: ${q.insufficient_evidence_count ?? 'n/a'} • Integrity flags: ${q.integrity_flags_count ?? 0}</div>
+    </div>`;
+    kb.classList.remove('hidden');
+  } else { kb.innerHTML=''; kb.classList.add('hidden'); }
+
   const list=$('evaluationsList'); list.innerHTML='';
   if(evaluations && evaluations.length){
     evaluations.forEach((ev,i)=>{
       const div=document.createElement('div');
       div.className='p-3 rounded-xl border border-zinc-200 bg-zinc-50';
-      div.innerHTML=`<div class="flex items-center justify-between"><span class="font-medium">Question ${ev.question_id||i+1}</span><span class="text-xs px-2 py-1 rounded-full bg-white border">${ev.score!=null?ev.score+' pts':''}</span></div><div class="text-zinc-700 mt-1">${ev.feedback||'Thanks for your answer.'}</div>${ev.strengths&&ev.strengths.length?`<div class="text-xs text-emerald-700 mt-2">Strengths: ${ev.strengths.join(', ')}</div>`:''}${ev.improvements&&ev.improvements.length?`<div class="text-xs text-amber-700">Improve: ${ev.improvements.join(', ')}</div>`:''}`;
+      const evidence = (ev.evidence||[]).slice(0,3).map(e=>`<li>${String(e)}</li>`).join('');
+      div.innerHTML=`<div class="flex items-center justify-between gap-2"><span class="font-medium">Question ${ev.question_id||i+1}</span><span class="text-xs px-2 py-1 rounded-full bg-white border">${ev.score!=null?ev.score+' pts':''}</span></div>
+        <div class="text-zinc-700 mt-1">${ev.feedback||'Thanks for your answer.'}</div>
+        <div class="text-xs text-zinc-500 mt-2">Confidence: ${ev.confidence ?? 'n/a'} • Insufficient evidence: ${ev.insufficient_evidence ? 'yes' : 'no'}</div>
+        ${evidence?`<div class="text-xs text-zinc-600 mt-1"><span class="font-medium">Evidence:</span><ul class="list-disc list-inside">${evidence}</ul></div>`:''}
+        ${ev.strengths&&ev.strengths.length?`<div class="text-xs text-emerald-700 mt-2">Strengths: ${ev.strengths.join(', ')}</div>`:''}
+        ${ev.improvements&&ev.improvements.length?`<div class="text-xs text-amber-700">Improve: ${ev.improvements.join(', ')}</div>`:''}`;
       list.appendChild(div);
     });
-    // aggregate strengths/improvements
-    const allS=[...new Set([...(opts.strengths||[]), ...evaluations.flatMap(e=>e.strengths||[])])].slice(0,4);
-    const allI=[...new Set([...(opts.improvements||[]), ...evaluations.flatMap(e=>e.improvements||[])])].slice(0,4);
+    const allS=[...new Set([...(opts.strengths||[]), ...evaluations.flatMap(e=>e.strengths||[])])].slice(0,5);
+    const allI=[...new Set([...(opts.improvements||[]), ...evaluations.flatMap(e=>e.improvements||[])])].slice(0,5);
     if(allS.length) $('strengthsList').innerHTML=allS.map(s=>`<li>${s}</li>`).join('');
     if(allI.length) $('improvementsList').innerHTML=allI.map(s=>`<li>${s}</li>`).join('');
   } else {
-    list.innerHTML=`<div class="p-3 rounded-xl border border-dashed border-zinc-200 text-zinc-500 text-center">Voice interview feedback appears here after you finish. Your score will be spoken at the end and summarized here.</div>`;
+    list.innerHTML=`<div class="p-3 rounded-xl border border-dashed border-zinc-200 text-zinc-500 text-center">Voice interview feedback appears here after you finish.</div>`;
   }
 }
 
@@ -756,9 +802,9 @@ async function applyInviteFromUrl(){
   }catch{}
 }
 async function downloadTranscript(){
-  if(!sessionId){ showToast('No session to download'); return; }
+  if(!sessionId){ toast('No session to download'); return; }
   try{
-    const r = await fetch(`${getApiBase()}/api/interview/${sessionId}/transcript?format=md&${authQuery()}`, {headers: authHeaders()});
+    const r = await fetch(`${getApiBase()}/api/interview/${sessionId}/transcript?format=md&token=${encodeURIComponent(sessionToken||'')}`, {headers: buildSessionHeaders()});
     if(!r.ok) throw new Error('Transcript not available yet');
     const text = await r.text();
     const blob = new Blob([text], {type:'text/markdown;charset=utf-8'});
@@ -766,7 +812,19 @@ async function downloadTranscript(){
     const a = document.createElement('a');
     a.href = url; a.download = `interview-${sessionId}.md`; a.click();
     URL.revokeObjectURL(url);
-  }catch(e){ showToast(e.message || 'Download failed'); }
+  }catch(e){ toast(e.message || 'Download failed'); }
+}
+async function downloadPdfReport(){
+  if(!sessionId){ toast('No session to download'); return; }
+  try{
+    const r = await fetch(`${getApiBase()}/api/interview/${sessionId}/report.pdf?token=${encodeURIComponent(sessionToken||'')}`, {headers: buildSessionHeaders()});
+    if(!r.ok) throw new Error('PDF not available yet');
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `screening-report-${sessionId}.pdf`; a.click();
+    URL.revokeObjectURL(url);
+  }catch(e){ toast(e.message || 'PDF download failed'); }
 }
 async function extractTextFromFile(file){
   if(!file) return '';
@@ -855,6 +913,85 @@ function stopEvalAnim(complete=false){
 }
 function sleep(ms){ return new Promise(r=>setTimeout(r, ms)); }
 
+function formatSec(s){ s=Math.max(0, Math.floor(s)); const m=String(Math.floor(s/60)).padStart(2,'0'); const ss=String(s%60).padStart(2,'0'); return `${m}:${ss}`; }
+function startQuestionTimer(seconds){
+  questionSeconds = seconds || (appRuntimeConfig?.target_answer_seconds || 90);
+  questionStartedAt = Date.now();
+  clearInterval(questionTimerIv);
+  const tick=()=>{
+    const elapsed = (Date.now()-questionStartedAt)/1000;
+    const left = Math.max(0, questionSeconds - elapsed);
+    const el=$('questionTimer');
+    if(el){
+      el.textContent = formatSec(left);
+      el.className = 'text-[11px] px-2 py-1 rounded-full mono ' + (left<=10 ? 'bg-red-500/20 text-red-200' : left<=25 ? 'bg-amber-500/20 text-amber-200' : 'bg-emerald-500/20 text-emerald-200');
+    }
+    if(left<=0){ clearInterval(questionTimerIv); questionTimerIv=null; }
+  };
+  tick();
+  questionTimerIv=setInterval(tick, 250);
+}
+function stopQuestionTimer(){ clearInterval(questionTimerIv); questionTimerIv=null; }
+function resetQuestionTimer(){ startQuestionTimer(questionSeconds); }
+
+function buildSessionHeaders(){
+  const h = authHeaders();
+  if(sessionToken) h['X-Session-Token'] = sessionToken;
+  return h;
+}
+
+async function tryResumePreviousSession(){
+  const prev = loadActiveSession();
+  if(!prev?.sessionId || !prev?.sessionToken) return;
+  sessionId = prev.sessionId; sessionToken = prev.sessionToken; totalQs = prev.totalQs || 6;
+  try{
+    const r = await fetch(`${getApiBase()}/api/interview/${sessionId}/progress?token=${encodeURIComponent(sessionToken)}`, {headers:{'X-Session-Token': sessionToken}});
+    if(!r.ok) { clearActiveSession(); return; }
+    const p = await r.json();
+    const box = document.getElementById('inviteBanner');
+    if(box){
+      box.classList.remove('hidden');
+      box.innerHTML = `Previous session found (${p.answered ?? p.current_index ?? 0}/${p.total ?? totalQs} answered). <button id="resumeSessionBtn" class="underline font-semibold ml-1">Resume session</button> <button id="discardSessionBtn" class="underline ml-2">Discard</button>`;
+      setTimeout(()=>{
+        const rb=document.getElementById('resumeSessionBtn');
+        const db=document.getElementById('discardSessionBtn');
+        if(rb) rb.onclick = async ()=>{ hideAll(); $('globalHeader').classList.remove('hidden'); await resumeSessionFromState(p); };
+        if(db) db.onclick = ()=>{ clearActiveSession(); box.classList.add('hidden'); box.textContent=''; sessionId=null; sessionToken=null; };
+      },0);
+    }
+  }catch(e){ console.warn('resume check failed', e); }
+}
+
+async function resumeSessionFromState(progress){
+  if(progress && progress.done){
+    interviewEnded=true;
+    await generateAndShowReport();
+    return;
+  }
+  showInterview();
+  applyProgress(progress || {current_index:0,total:totalQs,question:'Reconnecting…',done:false});
+  setStatus('Reconnecting…','amber');
+  toast('Resuming interview session');
+  // we need resume/jd cached? if missing, fetch from session endpoint (admin/owner) is blocked for anon; but we have token.
+  try{
+    const r = await fetch(`${getApiBase()}/api/interview/${sessionId}?token=${encodeURIComponent(sessionToken)}`, {headers:{'X-Session-Token': sessionToken}});
+    if(r.ok){
+      const d = await r.json();
+      totalQs = d.questions?.length || totalQs;
+      applyProgress({current_index:d.current_index,total:totalQs,question:d.current_question?.question || 'Ready to continue',done:d.is_complete});
+      // cannot recover original resume/jd from API response? get_interview returns them; use for reconnect.
+      resumeCache = d.resume || resumeCache;
+      jdCache = d.job_description || jdCache;
+    }
+  }catch{}
+  if(!resumeCache || !jdCache){
+    toast('Session found but resume text is missing from this browser. Please re-upload to reconnect voice.');
+    showUpload();
+    return;
+  }
+  await startVoiceWithCache();
+}
+
 async function handleGenerate(){
   if(isGenerating) return;
   isGenerating=true;
@@ -910,8 +1047,10 @@ async function handleGenerate(){
     if(!r.ok){ const t=await r.text(); throw new Error(t.slice(0,300)); }
     const data=await r.json();
     sessionId=data.session_id;
-sessionToken=data.session_token||null;
+    sessionToken=data.session_token||null;
     totalQs=data.total || (data.questions?data.questions.length:6);
+    questionSeconds = (appRuntimeConfig && appRuntimeConfig.target_answer_seconds) || 90;
+    saveActiveSession();
     // do NOT display questions — persistUrl already wrote latest_interview.json for bot fallback
 
     clearInterval(genAnimIv);
@@ -961,6 +1100,7 @@ async function startVoiceWithCache(){
 
   try{
     startTimer();
+    startQuestionTimer((appRuntimeConfig && appRuntimeConfig.target_answer_seconds) || 90);
     currentIdx=0; interviewEnded=false; buildProgressDots();
     applyProgress({ current_index:0, total:totalQs, question:'Connecting to voice agent… allow microphone if prompted.', done:false });
     $('meetStatus').textContent='Connecting…';
@@ -1063,9 +1203,14 @@ async function startVoiceWithCache(){
 
 async function fetchApi(path, opts={}){
   let last=null;
+  const headers = Object.assign({}, opts.headers||{});
+  if(sessionToken){ headers['X-Session-Token']=sessionToken; }
+  const finalOpts = Object.assign({}, opts, {headers});
+  const sep = path.includes('?') ? '&' : '?';
+  const tokenPath = sessionToken ? `${path}${sep}token=${encodeURIComponent(sessionToken)}` : path;
   for(const base of interviewApiBases()){
     try{
-      const r=await fetch(`${base}${path}`, opts);
+      const r=await fetch(`${base}${tokenPath}`, finalOpts);
       const text=await r.text();
       let json=null;
       try{ json=JSON.parse(text); }catch{}
@@ -1124,13 +1269,38 @@ async function waitForReport(){
 }
 
 async function generateAndShowReport(){
-  try{ if(sessionId) await fetch(`${getApiBase()}/api/interview/${sessionId}/report?${authQuery()}`, {method:'POST', headers: authHeaders()}); }catch(e){}
-  showScreen('resultScreen');
+  if(reportInFlight) return;
+  reportInFlight=true;
+  showEvaluating();
+  startEvalAnim();
+  try{
+    const result = await waitForReport();
+    stopEvalAnim(true);
+    hideEvaluating();
+    if(result && !result.incomplete && (result.score!=null || result.evals)){
+      const raw = result.raw || {};
+      showResults(result.score, result.evals, {strengths: raw.strengths||[], improvements: raw.improvements||[], recommendation: raw.recommendation, knockout: raw.knockout_reasons||[], quality: raw.quality});
+    } else if(result && result.incomplete){
+      hideEvaluating();
+      showResults(null, result.evals || [], {incomplete:true, msg: result.msg || 'Interview incomplete.'});
+    } else {
+      hideEvaluating();
+      showScreen('resultScreen');
+    }
+  }catch(e){
+    console.error(e);
+    stopEvalAnim(false);
+    hideEvaluating();
+    showScreen('resultScreen');
+  } finally {
+    reportInFlight=false;
+  }
 }
 
 async function endInterview(){
   if(pc) try{pc.close()}catch{};
   setStatus('Ended','zinc'); if($('aiSub')) $('aiSub').textContent='Interview ended — generating report…'; clearInterval(timerIv);
+  stopQuestionTimer();
   interviewEnded=true;
   stopProgressSync();
   await generateAndShowReport();
@@ -1161,10 +1331,10 @@ $('camBtn').addEventListener('click', ()=>{
 // init
 detectRunner().then(()=>loadAppConfig()).catch(()=>{});
 applyInviteFromUrl();
-if(adminToken) refreshAdminData();
+tryResumePreviousSession();
 
 // expose for inline handlers
-window.showHome=showHome; window.showUpload=showUpload; window.restartFlow=restartFlow; window.endInterview=endInterview; window.downloadTranscript=downloadTranscript;
+window.showHome=showHome; window.showUpload=showUpload; window.restartFlow=restartFlow; window.endInterview=endInterview; window.downloadTranscript=downloadTranscript; window.downloadPdfReport=downloadPdfReport;
 </script>
 </body>
 </html>

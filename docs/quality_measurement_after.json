@@ -1,0 +1,85 @@
+{
+  "rbac": {
+    "session_endpoints_checked": 5,
+    "blocked_without_auth": 5,
+    "admin_access_allowed": 5,
+    "owner_token_access_allowed": 5,
+    "ownership_enforced_pct": 100.0
+  },
+  "eval_schema": {
+    "cases": 5,
+    "passed": 5,
+    "pass_pct": 100.0,
+    "details": [
+      {
+        "case": "missing confidence/evidence/insufficient_evidence",
+        "expected_pass": false,
+        "actual_pass": false,
+        "case_ok": true,
+        "capped_score": null,
+        "error": "insufficient_evidence must be boolean"
+      },
+      {
+        "case": "valid full schema",
+        "expected_pass": true,
+        "actual_pass": true,
+        "case_ok": true,
+        "capped_score": 5,
+        "error": null
+      },
+      {
+        "case": "bad score type",
+        "expected_pass": false,
+        "actual_pass": false,
+        "case_ok": true,
+        "capped_score": null,
+        "error": "Invalid score: bad"
+      },
+      {
+        "case": "confidence out of range",
+        "expected_pass": false,
+        "actual_pass": false,
+        "case_ok": true,
+        "capped_score": null,
+        "error": "confidence out of range 0..1"
+      },
+      {
+        "case": "insufficient evidence caps score",
+        "expected_pass": true,
+        "actual_pass": true,
+        "case_ok": true,
+        "capped_score": 2,
+        "error": null
+      }
+    ]
+  },
+  "knockout_rules": {
+    "triggered": true,
+    "recommendation": "no_pass",
+    "has_reasons": true,
+    "has_quality_signals": true
+  },
+  "pii_deletion": {
+    "endpoint_status": 200,
+    "deleted_at_set": true,
+    "answers_redacted": true,
+    "candidate_name_cleared": true
+  },
+  "pdf_export": {
+    "status": 200,
+    "is_pdf": true,
+    "bytes": 2000
+  },
+  "observability": {
+    "summary_status": 200,
+    "has_latency_ms": true,
+    "has_ttft_ms": true,
+    "has_by_component": true
+  },
+  "local_validation_latency_ms": {
+    "samples": 30,
+    "avg": 0.0102,
+    "p95": 0.0154,
+    "max": 0.0415
+  }
+}

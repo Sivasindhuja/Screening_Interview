@@ -302,3 +302,51 @@ async def observability_turn_events(session_id: str, request: Request, limit: in
     from observability import list_turn_events
     return {"events": list_turn_events(session_id=session_id, limit=min(limit, 1000))}
 
+
+
+@router.delete("/admin/sessions/{session_id}/pii")
+async def admin_delete_session_pii(session_id: str, request: Request):
+    admin = require_admin(request)
+    from session_store import load_session, save_session
+    state = load_session(session_id)
+    if not state:
+        raise HTTPException(404, "Session not found")
+    state.resume = "[deleted]"
+    state.job_description = "[deleted]"
+    state.candidate_name = None
+    state.candidate_email = None
+    for a in state.answers or []:
+        a["answer"] = "[deleted]"
+    state.events = []
+    state.deleted_at = now()
+    state.updated_at = now()
+    save_session(session_id, state)
+    log_audit(admin["sub"], "session.pii_deleted", "session", session_id, {"by": "admin"})
+    return {"ok": True, "session_id": session_id, "deleted_at": state.deleted_at}
+
+
+@router.post("/admin/retention/sweep")
+async def admin_retention_sweep(request: Request, retention_days: int | None = None):
+    admin = require_admin(request)
+    import time as _t
+    days = int(retention_days or int(os.getenv('PII_RETENTION_DAYS', '30') or 30))
+    cutoff = _t.time() - (days * 86400)
+    deleted = []
+    from session_store import load_session, save_session
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(_q("SELECT session_id, created_at, payload FROM sessions ORDER BY created_at DESC LIMIT 1000"))
+        rows = cur.fetchall()
+    for r in rows:
+        d = dict(r)
+        created = float(d.get('created_at') or 0)
+        if created and created < cutoff:
+            st = load_session(d['session_id'])
+            if st and not getattr(st,'deleted_at', None):
+                st.resume='[deleted]'; st.job_description='[deleted]'; st.candidate_name=None; st.candidate_email=None
+                for a in st.answers or []: a['answer']='[deleted]'
+                st.events=[]; st.deleted_at=_t.time(); st.updated_at=_t.time()
+                save_session(d['session_id'], st)
+                deleted.append(d['session_id'])
+    log_audit(admin["sub"], "retention.sweep", "session", None, {"deleted_count": len(deleted), "retention_days": days})
+    return {"ok": True, "retention_days": days, "deleted_count": len(deleted), "deleted_session_ids": deleted}

@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, APIRouter, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, Response, PlainTextResponse
 from loguru import logger
 from dotenv import load_dotenv
 
@@ -48,12 +48,56 @@ def _rate_limit(request: Request, key: str, limit: int, window_s: int = 60):
         raise HTTPException(429, f"Rate limit exceeded. Try again in a minute.")
     bucket.append(now)
 
-def _require_session_token(state, token: str | None):
+def _auth_from_request(request: Request) -> dict | None:
+    auth = request.headers.get("Authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return None
+    token = auth.split(" ", 1)[1].strip()
+    if not token:
+        return None
+    try:
+        from auth import decode_token
+        return decode_token(token)
+    except Exception:
+        return None
+
+
+def _require_session_access(request: Request, state: InterviewState, token: str | None = None):
+    # RBAC ownership: admin can access any session; owner user can access own session;
+    # anonymous candidate can access only with matching session token.
+    user = _auth_from_request(request)
+    if user:
+        if user.get("role") == "admin":
+            request.state.user = user
+            return user
+        if getattr(state, "owner_user_id", None) and user.get("sub") == state.owner_user_id:
+            request.state.user = user
+            return user
+        if getattr(state, "owner_user_id", None):
+            raise HTTPException(status_code=403, detail="Forbidden: not session owner")
+        request.state.user = user
     expected = getattr(state, 'access_token', None)
-    if not expected:
-        return  # backward compat for old sessions
-    if not token or token != expected:
-        raise HTTPException(403, "Invalid or missing session token")
+    supplied = token or request.headers.get("X-Session-Token") or request.query_params.get("token")
+    if expected and supplied == expected:
+        return user
+    if expected and supplied != expected:
+        raise HTTPException(status_code=401, detail='Invalid or missing session token')
+    # legacy session without token: require admin or authenticated user
+    if user and user.get("role") in ("admin", "recruiter", "candidate"):
+        return user
+    raise HTTPException(status_code=401, detail='Authentication required')
+
+
+def _require_session_token(state, token: str | None, request: Request | None = None):
+    # Backward-compatible wrapper; prefer _require_session_access.
+    if request is None:
+        expected = getattr(state, 'access_token', None)
+        if not expected:
+            return
+        if not token or token != expected:
+            raise HTTPException(403, "Invalid or missing session token")
+        return
+    return _require_session_access(request, state, token)
 
 
 def _allowed_origins():
@@ -392,6 +436,17 @@ async def create_interview(
     state.role_name = role_name
     state.candidate_name = (candidate_name or "").strip() or None
     state.candidate_email = (candidate_email or "").strip() or None
+    state.rubric = role_rubric
+    state.consent_recorded_at = time.time()
+    state.retention_days = int(os.getenv('PII_RETENTION_DAYS', '30') or 30)
+    # bind owner if authenticated
+    user = _auth_from_request(request)
+    if user and user.get('sub'):
+        state.owner_user_id = user.get('sub')
+        if not state.candidate_email:
+            state.candidate_email = user.get('email')
+        if not state.candidate_name:
+            state.candidate_name = user.get('name')
     sessions[session_id] = state
     save_session(session_id, state)
     # mark invite used
@@ -424,7 +479,7 @@ async def submit_answer(session_id: str, payload: dict, request: Request, token:
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found. Create a new interview first.")
-    _require_session_token(state, x_session_token or token)
+    _require_session_access(request, state, x_session_token or token)
 
     answer = (payload.get("answer") or "").strip()
     if not answer:
@@ -473,7 +528,8 @@ def _report_payload(session_id: str, state: InterviewState) -> dict:
                 out.append(x)
         return out
 
-    return {
+    summary = getattr(state, 'report_summary', None) or {}
+    payload = {
         "session_id": session_id,
         "status": getattr(state, "report_status", "idle") or "idle",
         "is_complete": state.is_interview_complete(),
@@ -486,7 +542,19 @@ def _report_payload(session_id: str, state: InterviewState) -> dict:
         "strengths": dedupe(strengths)[:5],
         "improvements": dedupe(improvements)[:5],
         "error": getattr(state, "report_error", None),
+        "candidate_name": getattr(state, 'candidate_name', None),
+        "candidate_email": getattr(state, 'candidate_email', None),
+        "role_name": getattr(state, 'role_name', None),
+        "created_at": getattr(state, 'created_at', None),
+        "updated_at": getattr(state, 'updated_at', None),
+        "consent_recorded_at": getattr(state, 'consent_recorded_at', None),
+        "deleted_at": getattr(state, 'deleted_at', None),
     }
+    # include knockout/recommendation/evidence-quality summary when available
+    for k in ["recommendation","recommendation_reason","knockout_triggered","knockout_hard_fail","knockout_reasons","skill_breakdown","quality","bands"]:
+        if k in summary:
+            payload[k] = summary[k]
+    return payload
 
 
 def _report_is_ready(state: InterviewState) -> bool:
@@ -517,6 +585,9 @@ async def _run_report(session_id: str, state: InterviewState) -> dict:
         payload["evaluations"] = report["evaluations"]
         payload["strengths"] = report.get("strengths", [])
         payload["improvements"] = report.get("improvements", [])
+        for k in ["recommendation","recommendation_reason","knockout_triggered","knockout_hard_fail","knockout_reasons","skill_breakdown","quality","bands"]:
+            if k in report:
+                payload[k] = report[k]
         return payload
     except Exception as e:
         state.report_status = "error"
@@ -563,6 +634,12 @@ def _transcript_markdown(session_id: str, state: InterviewState) -> str:
         lines.append("")
         if ev:
             lines.append(f"**Score:** {ev.get('score',0)}/{q.get('weight','')}")
+            lines.append(f"**Confidence:** {ev.get('confidence','n/a')} | **Insufficient evidence:** {ev.get('insufficient_evidence', False)}")
+            evidence = ev.get('evidence') or []
+            if evidence:
+                lines.append("**Evidence:**")
+                for e in evidence[:5]:
+                    lines.append(f"- {e}")
             lines.append(f"**Feedback:** {ev.get('feedback','')}")
             strengths = ev.get('strengths') or []
             improvements = ev.get('improvements') or []
@@ -573,6 +650,24 @@ def _transcript_markdown(session_id: str, state: InterviewState) -> str:
         else:
             lines.append("**Evaluation:** _Pending / not available._")
         lines.append("")
+    # Knockout / recommendation
+    summary = getattr(state, 'report_summary', None) or {}
+    if summary:
+        lines.append("## Recommendation & Knockout Checks")
+        lines.append("")
+        lines.append(f"- Recommendation: **{summary.get('recommendation','n/a')}**")
+        lines.append(f"- Reason: {summary.get('recommendation_reason','')}")
+        lines.append(f"- Knockout triggered: {summary.get('knockout_triggered', False)}")
+        lines.append(f"- Hard fail: {summary.get('knockout_hard_fail', False)}")
+        q = summary.get('quality') or {}
+        lines.append(f"- Avg confidence: {q.get('avg_confidence','n/a')} | Insufficient-evidence answers: {q.get('insufficient_evidence_count','n/a')} | Integrity flags: {q.get('integrity_flags_count','n/a')}")
+        reasons = summary.get('knockout_reasons') or []
+        if reasons:
+            lines.append("- Knockout reasons:")
+            for r in reasons:
+                lines.append(f"  - [{r.get('action')}] {r.get('reason')}")
+        lines.append("")
+
     lines.append("## Summary")
     lines.append("")
     # aggregate
@@ -599,11 +694,12 @@ def _transcript_markdown(session_id: str, state: InterviewState) -> str:
 
 
 @router.get("/api/interview/{session_id}/transcript")
-async def get_transcript(session_id: str, format: str = "md", token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+async def get_transcript(session_id: str, request: Request, format: str = "md", token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
-    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
+    _require_session_access(request, state, x_session_token or token)
+    _require_session_access(request, state, x_session_token or token)
     md = _transcript_markdown(session_id, state)
     events = []
     try:
@@ -623,13 +719,114 @@ async def get_transcript(session_id: str, format: str = "md", token: str | None 
     return PlainTextResponse(md, media_type="text/markdown; charset=utf-8")
 
 
+
+def _simple_pdf(text: str) -> bytes:
+    # Minimal single-page-per-need PDF (Helvetica, text only) with no external deps.
+    # Escapes text and wraps lines.
+    import textwrap, io
+    lines = []
+    for raw in (text or "").splitlines():
+        wrapped = textwrap.wrap(raw.replace('\t','    '), width=95) or [""]
+        lines.extend(wrapped)
+    # paginate
+    pages = [lines[i:i+48] for i in range(0, max(1,len(lines)), 48)] or [[""]]
+    objects = []
+    def add(obj): objects.append(obj); return len(objects)
+    font_id = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    kids = []
+    page_obj_nums = []
+    content_obj_nums = []
+    for _ in pages:
+        page_obj_nums.append(len(objects)+1) ; objects.append(None)  # placeholder
+        content_obj_nums.append(len(objects)+1); objects.append(None)
+    pages_id = add(None)
+    # fill page/content
+    for i, page_lines in enumerate(pages):
+        content = ["BT /F1 10 Tf 50 780 Td 12 TL"]
+        for ln in page_lines:
+            safe = ln.replace(chr(92), chr(92)+chr(92)).replace('(', chr(92)+'(').replace(')', chr(92)+')')
+            content.append(f"({safe}) Tj T*")
+        content.append("ET")
+        stream = "\n".join(content).encode('latin-1', 'replace')
+        objects[content_obj_nums[i]-1] = f"<< /Length {len(stream)} >>\nstream\n".encode('latin-1') + stream + b"\nendstream"
+        objects[page_obj_nums[i]-1] = f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_obj_nums[i]} 0 R >>"
+    kids_refs = " ".join(f"{n} 0 R" for n in page_obj_nums)
+    objects[pages_id-1] = f"<< /Type /Pages /Kids [{kids_refs}] /Count {len(page_obj_nums)} >>"
+    catalog_id = add(f"<< /Type /Catalog /Pages {pages_id} 0 R >>")
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    xref = []
+    for idx, obj in enumerate(objects, start=1):
+        xref.append(out.tell())
+        out.write(f"{idx} 0 obj\n".encode('latin-1'))
+        body = obj if isinstance(obj, bytes) else str(obj).encode('latin-1')
+        out.write(body)
+        out.write(b"\nendobj\n")
+    xref_pos = out.tell()
+    out.write(f"xref\n0 {len(objects)+1}\n".encode('latin-1'))
+    out.write(b"0000000000 65535 f \n")
+    for pos in xref:
+        out.write(f"{pos:010d} 00000 n \n".encode('latin-1'))
+    out.write(f"trailer\n<< /Size {len(objects)+1} /Root {catalog_id} 0 R >>\nstartxref\n{xref_pos}\n%%EOF".encode('latin-1'))
+    return out.getvalue()
+
+
+@router.get("/api/interview/{session_id}/report.pdf")
+async def get_report_pdf(session_id: str, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+    state = _get_session(session_id)
+    if not state:
+        raise HTTPException(404, "Session not found")
+    _require_session_access(request, state, x_session_token or token)
+    # ensure report exists if interview complete
+    if not _report_is_ready(state) and state.is_interview_complete():
+        try:
+            if not acquire_report_lock(session_id):
+                pass
+            else:
+                try:
+                    await _run_report(session_id, state)
+                finally:
+                    release_report_lock(session_id)
+        except Exception:
+            pass
+    text = _transcript_markdown(session_id, state)
+    pdf = _simple_pdf(text)
+    headers = {"Content-Disposition": f"attachment; filename=screening-report-{session_id}.pdf"}
+    return Response(content=pdf, media_type="application/pdf", headers=headers)
+
+
+@router.delete("/api/interview/{session_id}/pii")
+async def delete_session_pii(session_id: str, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+    state = _get_session(session_id)
+    if not state:
+        raise HTTPException(404, "Session not found")
+    _require_session_access(request, state, x_session_token or token)
+    # anonymize PII fields but keep minimal audit metadata
+    state.resume = "[deleted]"
+    state.job_description = "[deleted]"
+    state.candidate_name = None
+    state.candidate_email = None
+    for a in state.answers or []:
+        a["answer"] = "[deleted]"
+    state.events = []
+    state.deleted_at = time.time()
+    state.updated_at = time.time()
+    save_session(session_id, state)
+    try:
+        from db import log_audit
+        user = _auth_from_request(request)
+        log_audit(user.get('sub') if user else None, 'session.pii_deleted', 'session', session_id, {'by':'owner_or_admin'})
+    except Exception:
+        pass
+    return {"ok": True, "session_id": session_id, "deleted_at": state.deleted_at}
+
 @router.get("/api/interview/{session_id}/report")
-async def get_report(session_id: str, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+async def get_report(session_id: str, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     """Pollable report snapshot. Does not start evaluation."""
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
-    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
+    _require_session_access(request, state, x_session_token or token)
     payload = _report_payload(session_id, state)
     if _report_is_ready(state):
         payload["status"] = "ready"
@@ -653,7 +850,7 @@ async def generate_report(session_id: str, request: Request, token: str | None =
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
-    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
+    _require_session_access(request, state, x_session_token or token)
 
     if not state.is_interview_complete():
         raise HTTPException(
@@ -689,12 +886,12 @@ async def generate_report(session_id: str, request: Request, token: str | None =
 
 
 @router.get("/api/interview/{session_id}/progress")
-async def get_interview_progress(session_id: str, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+async def get_interview_progress(session_id: str, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     """Live UI snapshot: current question only (does not leak remaining questions)."""
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
-    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
+    _require_session_access(request, state, x_session_token or token)
     q = state.get_current_question()
     done = state.is_interview_complete()
     return {
@@ -708,11 +905,11 @@ async def get_interview_progress(session_id: str, token: str | None = None, x_se
 
 
 @router.get("/api/interview/{session_id}")
-async def get_interview(session_id: str, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
+async def get_interview(session_id: str, request: Request, token: str | None = None, x_session_token: str | None = Header(default=None, alias="X-Session-Token")):
     state = _get_session(session_id)
     if not state:
         raise HTTPException(404, "Session not found")
-    _require_session_token(state, locals().get('x_session_token') or locals().get('token'))
+    _require_session_access(request, state, x_session_token or token)
     return {
         "session_id": session_id,
         "questions": state.questions,
@@ -722,6 +919,14 @@ async def get_interview(session_id: str, token: str | None = None, x_session_tok
         "evaluations": state.evaluations,
         "final_score": state.final_score,
         "is_complete": state.is_interview_complete(),
+        "candidate_name": getattr(state, 'candidate_name', None),
+        "candidate_email": getattr(state, 'candidate_email', None),
+        "role_name": getattr(state, 'role_name', None),
+        "owner_user_id": getattr(state, 'owner_user_id', None),
+        "deleted_at": getattr(state, 'deleted_at', None),
+        "consent_recorded_at": getattr(state, 'consent_recorded_at', None),
+        "report_summary": getattr(state, 'report_summary', None),
+        "report_status": getattr(state, 'report_status', 'idle'),
     }
 
 

@@ -8,7 +8,9 @@ from interview.question_generator import generate_questions
 from interview.answer_evaluator import evaluate_answer
 from interview.scoring import (
     calculate_final_score,
+    evaluate_knockouts,
 )
+from interview.rubric_config import load_rubric
 
 class InterviewController:
 
@@ -119,9 +121,14 @@ class InterviewController:
         failed = sum(1 for ev in results if ev.get("error"))
         state.report_status = "ready"
         state.report_error = f"{failed} question(s) could not be evaluated" if failed else None
-        return {
+        rubric = getattr(state, 'rubric', None) or load_rubric()
+        knockout = evaluate_knockouts(state, rubric)
+        summary = {
             "evaluations": state.evaluations,
             "final_score": total,
             "strengths": dedupe(strengths)[:5],
             "improvements": dedupe(improvements)[:5],
+            **knockout,
         }
+        state.report_summary = summary
+        return summary

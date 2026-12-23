@@ -116,7 +116,7 @@ async function loadInvites(){
 async function loadSessions(){
   const r = await fetch(`${API}/api/admin/sessions`, {headers:hdr()}); if(!r.ok) return;
   const d = await r.json();
-  sessionsList.innerHTML = (d.sessions||[]).map(s=>`<div class="p-3 border rounded-lg flex items-center justify-between gap-3"><div><div class="font-medium">${s.candidate_name||'Candidate'} <span class="text-zinc-400 font-normal">${s.candidate_email||''}</span></div><div class="text-xs text-zinc-500">${s.session_id} | status: ${s.status||'n/a'} | score: ${s.final_score??'n/a'} (${s.answered||0}/${s.total||0})</div></div><button class="px-3 py-1.5 rounded border text-xs" onclick="viewReport('${s.session_id}')">View report</button></div>`).join('') || '<div class="text-zinc-500 text-sm">No sessions yet.</div>';
+  sessionsList.innerHTML = (d.sessions||[]).map(s=>`<div class="p-3 border rounded-lg flex items-center justify-between gap-3"><div><div class="font-medium">${s.candidate_name||'Candidate'} <span class="text-zinc-400 font-normal">${s.candidate_email||''}</span></div><div class="text-xs text-zinc-500">${s.session_id} | status: ${s.status||'n/a'} | score: ${s.final_score??'n/a'} (${s.answered||0}/${s.total||0})</div></div><div class="flex gap-2"><button class="px-3 py-1.5 rounded border text-xs" onclick="viewReport('${s.session_id}')">View report</button><button class="px-3 py-1.5 rounded border text-xs" onclick="downloadPdf('${s.session_id}')">PDF</button><button class="px-3 py-1.5 rounded border text-xs text-red-700" onclick="deletePii('${s.session_id}')">Delete PII</button></div></div>`).join('') || '<div class="text-zinc-500 text-sm">No sessions yet.</div>';
 }
 function renderReport(d){
   const esc = s => String(s??'').replace(/[&<>"]/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[m]));
@@ -154,6 +154,20 @@ function renderReport(d){
   </div>`;
 }
 
+async function downloadPdf(id){
+  const r = await fetch(`${API}/api/interview/${id}/report.pdf`, {headers: hdr()});
+  if(!r.ok){ alert('PDF download failed (session may be incomplete or unauthorized).'); return; }
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob); const a=document.createElement('a');
+  a.href=url; a.download=`screening-report-${id}.pdf`; a.click(); URL.revokeObjectURL(url);
+}
+async function deletePii(id){
+  if(!confirm('Delete PII (resume/JD/answers/emails/names) for this session? This cannot be undone.')) return;
+  const r = await fetch(`${API}/api/admin/sessions/${id}/pii`, {method:'DELETE', headers: hdr()});
+  const d = await r.json();
+  if(!r.ok){ alert(d.detail || 'Delete failed'); return; }
+  alert('PII deleted.'); await loadSessions();
+}
 async function viewReport(id){
   const [r, tr] = await Promise.all([
     fetch(`${API}/api/admin/sessions/${id}/report`, {headers:hdr()}),

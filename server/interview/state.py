@@ -30,6 +30,12 @@ class InterviewState:
     role_name: str | None = None
     candidate_name: str | None = None
     candidate_email: str | None = None
+    owner_user_id: str | None = None
+    rubric: dict | None = None
+    report_summary: dict | None = None
+    consent_recorded_at: float | None = None
+    deleted_at: float | None = None
+    retention_days: int | None = None
 
 
     def get_current_question(self):

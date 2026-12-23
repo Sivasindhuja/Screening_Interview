@@ -120,6 +120,20 @@ def list_turn_events(session_id: str, limit: int = 500) -> list[dict]:
     return out
 
 
+def _percentile(values: list[float], p: float) -> float | None:
+    if not values:
+        return None
+    vals = sorted(values)
+    if len(vals) == 1:
+        return round(vals[0], 2)
+    k = (len(vals) - 1) * p
+    f = int(k)
+    c = min(f + 1, len(vals) - 1)
+    if f == c:
+        return round(vals[f], 2)
+    return round(vals[f] + (vals[c] - vals[f]) * (k - f), 2)
+
+
 def metrics_summary() -> dict:
     with get_conn() as conn:
         cur = conn.cursor()
@@ -127,4 +141,43 @@ def metrics_summary() -> dict:
         overall = dict(cur.fetchone() or {})
         cur.execute(_q("SELECT component, COUNT(*) as n, AVG(total_ms) as avg_total_ms, AVG(ttft_ms) as avg_ttft_ms, SUM(cost_usd) as total_cost, SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) as ok_count FROM traces GROUP BY component ORDER BY n DESC"))
         by_component = [dict(r) for r in cur.fetchall()]
-    return {"overall": overall, "by_component": by_component}
+        # latency distributions
+        cur.execute(_q("SELECT component, total_ms, ttft_ms, status FROM traces WHERE total_ms IS NOT NULL ORDER BY created_at DESC LIMIT 2000"))
+        rows = [dict(r) for r in cur.fetchall()]
+    by_comp: dict[str, list[float]] = {}
+    ttft_by_comp: dict[str, list[float]] = {}
+    errors = 0
+    for r in rows:
+        comp = r.get('component') or 'unknown'
+        if r.get('total_ms') is not None:
+            by_comp.setdefault(comp, []).append(float(r['total_ms']))
+        if r.get('ttft_ms') is not None:
+            ttft_by_comp.setdefault(comp, []).append(float(r['ttft_ms']))
+        if r.get('status') != 'ok':
+            errors += 1
+    latency = {}
+    for comp, vals in by_comp.items():
+        latency[comp] = {
+            'count': len(vals),
+            'avg_ms': round(sum(vals)/len(vals), 2) if vals else None,
+            'p50_ms': _percentile(vals, 0.50),
+            'p95_ms': _percentile(vals, 0.95),
+            'max_ms': round(max(vals), 2) if vals else None,
+        }
+    ttft = {}
+    for comp, vals in ttft_by_comp.items():
+        ttft[comp] = {
+            'count': len(vals),
+            'avg_ms': round(sum(vals)/len(vals), 2) if vals else None,
+            'p50_ms': _percentile(vals, 0.50),
+            'p95_ms': _percentile(vals, 0.95),
+            'max_ms': round(max(vals), 2) if vals else None,
+        }
+    return {
+        "overall": overall,
+        "by_component": by_component,
+        "latency_ms": latency,
+        "ttft_ms": ttft,
+        "error_count_recent_window": errors,
+        "recent_window_size": len(rows),
+    }

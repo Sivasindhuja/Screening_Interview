@@ -48,5 +48,38 @@
       "pass": 55,
       "borderline": 40
     }
-  }
+  },
+  "must_have": {
+    "min_overall_score": 40,
+    "min_skill_scores": {
+      "Python fundamentals": 8
+    },
+    "required_keywords_any": [
+      "python"
+    ],
+    "disqualify_on_integrity_violation": true
+  },
+  "knockout_rules": [
+    {
+      "id": "integrity",
+      "type": "integrity",
+      "description": "Prompt injection / integrity violation attempt flagged by system",
+      "action": "disqualify"
+    },
+    {
+      "id": "min_overall",
+      "type": "min_overall_score",
+      "value": 40,
+      "description": "Overall score below minimum threshold",
+      "action": "flag"
+    },
+    {
+      "id": "python_must_have",
+      "type": "min_skill_score",
+      "skill": "Python fundamentals",
+      "min_score": 8,
+      "description": "Python fundamentals too weak for AI Engineer screening",
+      "action": "flag"
+    }
+  ]
 }
